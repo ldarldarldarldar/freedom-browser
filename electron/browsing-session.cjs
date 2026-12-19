@@ -1,6 +1,7 @@
 // Freedom Browser - request hooks of the sessions web pages live in.
 const { session } = require('electron');
 const { state } = require('./context.cjs');
+const { holdRequest } = require('./page-leave.cjs');
 const { docxViewer } = require('./documents.cjs');
 const { httpsOnlyRedirect } = require('./https-only.cjs');
 const { applySpellcheck } = require('./privacy.cjs');
@@ -48,12 +49,16 @@ function configureBrowsingSession(ses) {
   docxViewer.serve(ses);
   // One listener per session: HTTPS-only upgrades first, then the ad blocker
   ses.webRequest.onBeforeRequest((details, callback) => {
-    let verdict = null;
-    try { verdict = httpsOnlyRedirect(details); } catch (err) { console.warn('[https-only]', err.message); }
-    if (!verdict) {
-      try { verdict = state.adBlocker?.matchRequest(details); } catch {}
-    }
-    callback(verdict || {});
+    const decide = () => {
+      let verdict = null;
+      try { verdict = httpsOnlyRedirect(details); } catch (err) { console.warn('[https-only]', err.message); }
+      if (!verdict) {
+        try { verdict = state.adBlocker?.matchRequest(details); } catch {}
+      }
+      callback(verdict || {});
+    };
+    // A page with unsaved changes is being left: the request waits for the answer to "Leave this page?"
+    if (!holdRequest(details, decide, () => callback({ cancel: true }))) decide();
   });
 
   // Third-party cookie blocking: drop Set-Cookie on cross-site subresource responses.

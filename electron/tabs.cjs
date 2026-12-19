@@ -7,6 +7,7 @@ const { showContextMenu } = require('./context-menu.cjs');
 const { docxViewer } = require('./documents.cjs');
 const { originOf } = require('./permissions.cjs');
 const { clearBlockedPopups, routeNewWindows } = require('./popups.cjs');
+const { watchPage } = require('./page-leave.cjs');
 const { privacyState } = require('./privacy-state.cjs');
 
 // Layout-independent letter shortcuts: match the physical key (KeyT) so Ctrl+T/W/... also work
@@ -59,6 +60,7 @@ app.on('web-contents-created', (event, contents) => {
     });
 
     routeNewWindows(contents);
+    watchPage(contents);
     // A new page starts with no blocked pop-ups
     contents.on('did-navigate', () => clearBlockedPopups(contents));
 
@@ -196,6 +198,11 @@ app.on('web-contents-created', (event, contents) => {
       if (keyIs(input, 'j')) {
         event.preventDefault();
         state.mainWindow?.webContents.send('webview-shortcut', 'open-downloads');
+        return;
+      }
+      if (keyIs(input, 'p') && !input.shift) {
+        event.preventDefault();
+        state.mainWindow?.webContents.send('webview-shortcut', 'print');
         return;
       }
       if (keyIs(input, 'o')) {

@@ -3,6 +3,7 @@ const { session, webContents } = require('electron');
 const path = require('path');
 const { state, handleUi } = require('./context.cjs');
 const { isWebTabUrl, lastInputAt, popupPages } = require('./contents.cjs');
+const { watchPage } = require('./page-leave.cjs');
 const { createPopupWindow } = require('./popup-window.cjs');
 const { privacyState } = require('./privacy-state.cjs');
 const { siteRules } = require('./site-rules.cjs');
@@ -83,6 +84,7 @@ function routeNewWindows(pageContents) {
           onPage: (popupContents) => {
             popupPages.add(popupContents);
             routeNewWindows(popupContents);
+            watchPage(popupContents);
           },
         }),
       };

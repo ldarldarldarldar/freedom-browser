@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { VenetianMask, Search, Globe, Plus, Pencil, X, Settings, ArrowRight, Clock, ShieldCheck, EyeOff, SlidersHorizontal } from 'lucide-react';
 import { FreedomMark } from '../components/FreedomLogo';
 import { HistoryService } from '../services/historyService';
@@ -8,7 +8,8 @@ import { useDragOffset, RESET_LAYOUT_EVENT } from '../hooks/useDragOffset';
 import { NewTabElementId, useNewTabElements } from '../hooks/useNewTabElements';
 import { ResizeHandle } from '../components/ResizeHandle';
 import { SearchEngineService } from '../services/searchEngineService';
-import { SEARCH_ENGINES } from '../settings/defaults';
+import { useOmnibox } from '../hooks/useOmnibox';
+import { SuggestionList } from '../components/SuggestionList';
 import { FaviconService } from '../services/faviconService';
 import { FavoritesService, NewTabFavorite } from '../services/favoritesService';
 import { useTranslation } from '../i18n';
@@ -72,12 +73,8 @@ export const NewTabPage: React.FC<NewTabPageProps> = ({
     return () => clearInterval(timer);
   }, [isPerformanceMode, language, showClock]);
 
-  const handleSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!query.trim()) return;
-    const targetUrl = SearchEngineService.resolveInputToUrl(query, defaultSearchEngine);
-    onNavigate(targetUrl);
-  };
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const omnibox = useOmnibox({ value: query, setValue: setQuery, inputRef: searchRef, isPrivate, onNavigate });
 
   const handleOpenAddModal = () => {
     setEditingFavorite(null);
@@ -114,7 +111,7 @@ export const NewTabPage: React.FC<NewTabPageProps> = ({
     setIsModalOpen(false);
   };
 
-  const activeEngine = SEARCH_ENGINES.find((e) => e.id === defaultSearchEngine) || SEARCH_ENGINES[0];
+  const activeEngine = SearchEngineService.getEngine(defaultSearchEngine);
 
   // Most recent distinct sites for the side panel ("Недавние вкладки")
   const recent = React.useMemo(() => {
@@ -321,15 +318,20 @@ export const NewTabPage: React.FC<NewTabPageProps> = ({
           ref={searchDrag.ref}
           {...searchDrag.handlers}
           style={{ ...searchDrag.style, maxWidth: 460 * getScale('search') }}
-          className={`relative w-full mx-auto mb-10 touch-none ${grab(searchDrag.isDragging)}`}
+          className={`relative w-full mx-auto mb-10 touch-none ${omnibox.isOpen ? 'z-30' : ''} ${grab(searchDrag.isDragging)}`}
         >
-        <form onSubmit={handleSearch} className="w-full" style={zoomOf('search')}>
-          <div className="flex items-center w-full h-11 px-4 rounded-[var(--fb-radius-pill)] border border-[var(--fb-border-strong)] bg-[var(--fb-input)] focus-within:border-emerald-500/50 focus-within:ring-4 focus-within:ring-emerald-500/10 transition-colors shadow-[var(--fb-shadow-card)]">
+        <form onSubmit={omnibox.onSubmit} className="relative w-full" style={zoomOf('search')}>
+          <div className={`flex items-center w-full h-11 px-4 border transition-colors ${
+            omnibox.isOpen
+              ? 'rounded-t-[22px] border-emerald-500/50 bg-[var(--fb-surface)]'
+              : 'rounded-[var(--fb-radius-pill)] border-[var(--fb-border-strong)] bg-[var(--fb-input)] focus-within:border-emerald-500/50 focus-within:ring-4 focus-within:ring-emerald-500/10 shadow-[var(--fb-shadow-card)]'
+          }`}>
             <Search className="w-4 h-4 text-[var(--fb-text-2)] mr-3 shrink-0" />
             <input
+              ref={searchRef}
               type="text"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              {...omnibox.inputProps}
               placeholder={t('newtab.searchPlaceholder', { engine: activeEngine.name })}
               aria-label={t('newtab.searchPlaceholder', { engine: activeEngine.name })}
               className="w-full bg-transparent text-[13px] text-[var(--fb-text)] placeholder-[var(--fb-text-3)] focus:outline-none"
@@ -345,6 +347,7 @@ export const NewTabPage: React.FC<NewTabPageProps> = ({
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
+          {omnibox.isOpen && <SuggestionList list={omnibox.list} />}
         </form>
         {sizeControl('search', { x: 0.5, y: 0 })}
         {removeButton('search')}

@@ -39,6 +39,19 @@ declare global {
     error?: string;
   }
 
+  /** A site or proxy asks for a login (electron/http-auth.cjs) */
+  interface HttpAuthRequest {
+    requestId: number;
+    /** null: asked by a pop-up window */
+    webContentsId: number | null;
+    host: string;
+    isProxy: boolean;
+    /** false: the password would travel unencrypted */
+    secure: boolean;
+    /** The previous answer was not accepted */
+    retry: boolean;
+  }
+
   /** The certificate a tab's last load was refused for (electron/main.cjs, certificate-error) */
   interface CertificateErrorInfo {
     url: string;
@@ -144,6 +157,20 @@ declare global {
         list: () => Promise<Array<{ origin: string; permission: string; decision: 'allow' | 'block' }>>;
         remove: (origin: string, permission: string) => Promise<boolean>;
       };
+      /** "Leave this page?" (electron/page-leave.cjs) */
+      pageLeave?: {
+        /** Which of these tabs have unsaved changes */
+        check: (webContentsIds: number[]) => Promise<number[]>;
+        /** The user agreed: their next navigation is not asked about again */
+        allow: (webContentsIds: number[]) => Promise<boolean>;
+        answer: (requestId: number, leave: boolean) => Promise<boolean>;
+      };
+      /** Login asked by a site or proxy (electron/http-auth.cjs); null cancels */
+      httpAuth?: { answer: (requestId: number, login: { username: string; password: string } | null) => Promise<boolean> };
+      printTab?: (webContentsId: number) => Promise<{ ok: boolean; canceled?: boolean; noPrinter?: boolean; error?: string }>;
+      saveTabAsPdf?: (webContentsId: number) => Promise<{ ok: boolean; canceled?: boolean; error?: string; id?: string; path?: string; size?: number }>;
+      /** Suggestions of a search engine; the template has %s for the query */
+      searchSuggest?: (template: string, query: string) => Promise<string[]>;
       /** Blocked pop-up icon: an entry the user opened leaves the list */
       blockedPopups?: { remove: (webContentsId: number, url?: string) => Promise<boolean> };
       /** Cookies, JavaScript and fingerprint protection for one site (electron/site-settings.cjs) */

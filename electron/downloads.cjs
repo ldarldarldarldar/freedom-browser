@@ -197,17 +197,20 @@ function moveFile(from, to, callback) {
   });
 }
 
-// Real downloads to disk with true progress & metrics (will-download of the default session)
-function handleDownload(event, item, webContents) {
-  // A .docx opened in a tab is shown there (electron/docx-viewer.cjs), like PDF
-  if (docxViewer.interceptDownload(item, webContents)) return;
+/** The folder new files go to: the one from Settings, or the system's when that is missing */
+function getDownloadsDir() {
   let downloadDir = activeDownloadsLocation;
   if (downloadDir && downloadDir.startsWith('~/')) {
     downloadDir = path.join(os.homedir(), downloadDir.slice(2));
   }
-  if (!downloadDir || !fs.existsSync(downloadDir)) {
-    downloadDir = app.getPath('downloads');
-  }
+  return downloadDir && fs.existsSync(downloadDir) ? downloadDir : app.getPath('downloads');
+}
+
+// Real downloads to disk with true progress & metrics (will-download of the default session)
+function handleDownload(event, item, webContents) {
+  // A .docx opened in a tab is shown there (electron/docx-viewer.cjs), like PDF
+  if (docxViewer.interceptDownload(item, webContents)) return;
+  const downloadDir = getDownloadsDir();
   if (!fs.existsSync(downloadDir)) {
     try {
       fs.mkdirSync(downloadDir, { recursive: true });
@@ -459,4 +462,4 @@ handleUi('start_download', (event, { url }) => {
   return true;
 });
 
-module.exports = { handleDownload };
+module.exports = { getDownloadsDir, handleDownload };

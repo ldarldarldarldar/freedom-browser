@@ -1,5 +1,6 @@
 import { SEARCH_ENGINES } from '../settings/defaults';
-import { SearchEngineId } from '../settings/types';
+import { SearchEngine, SearchEngineId } from '../settings/types';
+import { engineSearchUrl, matchCommand } from '../settings/searchEngines';
 
 const INVALID_PAGE = 'freedom://invalid?url=';
 export const DOCX_VIEW = 'freedom-docx://view/';
@@ -7,6 +8,24 @@ const CYRILLIC_TLDS = 'рф|рус|москва|онлайн|сайт|орг|к�
 const HOST_TAIL = '(?::\\d{1,5})?(?:[/?#].*)?';
 
 export class SearchEngineService {
+  private static engines: SearchEngine[] = SEARCH_ENGINES;
+  private static language = 'en';
+
+  /** The user's engines and interface language, set by App before anything is searched */
+  public static configure(engines: SearchEngine[], language: string): void {
+    this.engines = engines;
+    this.language = language;
+  }
+
+  public static getEngine(engineId: SearchEngineId): SearchEngine {
+    return this.engines.find((e) => e.id === engineId) || this.engines[0] || SEARCH_ENGINES[0];
+  }
+
+  /** Searches for the text as it is: no addresses and no commands (selected text, dropped text) */
+  public static searchUrl(text: string, engineId: SearchEngineId): string {
+    return engineSearchUrl(this.getEngine(engineId), text, this.language);
+  }
+
   /**
    * Determine if input is a valid URL or a search query
    */
@@ -95,9 +114,13 @@ export class SearchEngineService {
   /**
    * Parse user input into a target URL (either formatted URL or search URL)
    */
-  public static resolveInputToUrl(input: string, engineId: SearchEngineId, customUrl?: string): string {
+  public static resolveInputToUrl(input: string, engineId: SearchEngineId): string {
     const trimmed = input.trim();
     if (!trimmed) return 'freedom://newtab';
+
+    // "yt cats": a search command
+    const command = matchCommand(trimmed, this.engines);
+    if (command) return engineSearchUrl(command.engine, command.query, this.language);
 
     // Word document views (history, session restore, Downloads → Open in browser)
     if (trimmed.startsWith(DOCX_VIEW)) return trimmed;
@@ -124,7 +147,7 @@ export class SearchEngineService {
     // Home directory path (~/...)
     if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
       const home = typeof window !== 'undefined' ? window.electronAPI?.homeDir : undefined;
-      if (home) return this.resolveInputToUrl(`${home}${trimmed.slice(1)}`, engineId, customUrl);
+      if (home) return this.resolveInputToUrl(`${home}${trimmed.slice(1)}`, engineId);
       const normalized = trimmed.slice(1).replace(/\\/g, '/');
       return `file://${normalized}`;
     }
@@ -153,13 +176,7 @@ export class SearchEngineService {
     }
 
     // Format as search query
-    const encoded = encodeURIComponent(trimmed);
-    if (engineId === 'custom' && customUrl) {
-      return customUrl.replace('%s', encoded);
-    }
-
-    const engine = SEARCH_ENGINES.find((e) => e.id === engineId) || SEARCH_ENGINES[0];
-    return engine.searchUrl.replace('%s', encoded);
+    return this.searchUrl(trimmed, engineId);
   }
 
   /**
@@ -168,7 +185,7 @@ export class SearchEngineService {
    * file://, javascript: or freedom:// URLs. Returns null when there is nothing usable (or files,
    * which the window-level drop handler opens).
    */
-  public static resolveDroppedData(data: DataTransfer | null, engineId: SearchEngineId, customUrl?: string): string | null {
+  public static resolveDroppedData(data: DataTransfer | null, engineId: SearchEngineId): string | null {
     if (!data || data.types.includes('Files')) return null;
     const uri = (data.getData('text/uri-list') || '').split(/\r?\n/).map((l) => l.trim()).find((l) => l && !l.startsWith('#'));
     const text = (uri || data.getData('text/plain') || '').trim().slice(0, 2048);
@@ -185,10 +202,7 @@ export class SearchEngineService {
     const bareHost = /^(localhost|[\p{L}\p{N}-]+(\.[\p{L}\p{N}-]+)+)(:\d+)?([/?#]\S*)?$/iu.test(text);
     const direct = asWebUrl(text) || (bareHost && this.isLikelyUrl(text) ? asWebUrl(this.webUrlOf(text) ?? '') : null);
     if (direct) return direct;
-    const encoded = encodeURIComponent(text);
-    if (engineId === 'custom' && customUrl) return customUrl.replace('%s', encoded);
-    const engine = SEARCH_ENGINES.find((e) => e.id === engineId) || SEARCH_ENGINES[0];
-    return engine.searchUrl.replace('%s', encoded);
+    return this.searchUrl(text, engineId);
   }
 
   /** Drag-over check for drop zones that accept links/text from pages (not files, not internal drags) */

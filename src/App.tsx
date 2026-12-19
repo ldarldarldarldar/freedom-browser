@@ -13,7 +13,8 @@ import { FRCPopover } from './components/FRCPopover';
 import { BrowserTab, DownloadItem, Bookmark, FindInPageState } from './browser/types';
 import { SystemStats } from './taskmanager/types';
 import { BrowserSettings } from './settings/types';
-import { DEFAULT_SETTINGS, SEARCH_ENGINES } from './settings/defaults';
+import { DEFAULT_SETTINGS } from './settings/defaults';
+import { cleanEngines } from './settings/searchEngines';
 import { Sidebar, SidebarSection } from './components/Sidebar';
 import { TabsOverview } from './components/TabsOverview';
 import { DockDropOverlay, nearestEdge } from './components/DockDropOverlay';
@@ -50,9 +51,12 @@ import { SessionRestoreService } from './services/sessionRestoreService';
 import { DOWNLOADS_KEY, clearLocalBrowsingData, clearAllBrowsingData } from './services/browsingDataService';
 import { NEW_TAB_URL, newTabUrl, homepageUrl, startupUrl, alwaysKeepsTabs, closeAction } from './settings/startup';
 import { CloseConfirmationModal } from './components/CloseConfirmationModal';
+import { LeaveMode, LeavePageDialog } from './components/LeavePageDialog';
+import { HttpAuthDialog } from './components/HttpAuthDialog';
+import { OmniboxProvider } from './hooks/useOmnibox';
 import { I18nProvider } from './i18n';
 import { FileCode, AppWindow, ShieldCheck, ShieldBan, EyeOff, X } from 'lucide-react';
-import { translate, normalizeLanguage } from './i18n';
+import { translate, normalizeLanguage, TranslationKey } from './i18n';
 import { usePanelManager, panelSetter, PanelProvider } from './hooks/usePanel';
 import { lazyWindow } from './components/lazyWindow';
 
@@ -81,9 +85,12 @@ export default function App() {
       for (const key of Object.keys(parsed)) {
         if (!Object.prototype.hasOwnProperty.call(DEFAULT_SETTINGS, key)) delete (parsed as Record<string, unknown>)[key];
       }
-      // Bing and Ecosia were removed in 0.6.3: fall back to the default engine
-      if (!SEARCH_ENGINES.some((engine) => engine.id === parsed.defaultSearchEngine) && parsed.defaultSearchEngine !== 'custom') {
-        parsed.defaultSearchEngine = DEFAULT_SETTINGS.defaultSearchEngine;
+      parsed.searchEngines = cleanEngines(parsed.searchEngines);
+      // Bing and Ecosia were removed in 0.6.3, and the user can remove engines: fall back to one that exists
+      if (!parsed.searchEngines.some((engine) => engine.id === parsed.defaultSearchEngine)) {
+        parsed.defaultSearchEngine = parsed.searchEngines.some((engine) => engine.id === DEFAULT_SETTINGS.defaultSearchEngine)
+          ? DEFAULT_SETTINGS.defaultSearchEngine
+          : parsed.searchEngines[0].id;
       }
       // DuckDuckGo was the default before 0.6.5: move those profiles to Startpage once, later choices are respected
       if (!storedSettings.startpageDefaultApplied) {
@@ -103,6 +110,9 @@ export default function App() {
       return DEFAULT_SETTINGS;
     }
   });
+
+  // Set while rendering: every address field below resolves what is typed with these engines
+  SearchEngineService.configure(settings.searchEngines, normalizeLanguage(settings.language));
 
   // Tabs State: initialized from CLI URL argument, or restored from previous session, or fresh New Tab
   const [tabs, setTabs] = useState<BrowserTab[]>(() => {
@@ -661,8 +671,115 @@ export default function App() {
     }
   }, [handleNewTab]);
 
-  const handleCloseTab = useCallback(
+  // ---- "Leave this page?" ----
+  // Closing a tab or leaving its page first asks the page whether it has unsaved changes (electron/page-leave.cjs).
+  // That takes a moment, so the action runs through a ref: with the tabs as they are by then.
+  const [leavePrompt, setLeavePrompt] = useState<{ mode: LeaveMode; tabs: BrowserTab[]; requestId?: number; answer: (leave: boolean) => void } | null>(null);
+  const leavePromptRef = useRef(leavePrompt);
+  leavePromptRef.current = leavePrompt;
+  const currentTabsRef = useRef(tabs);
+  currentTabsRef.current = tabs;
+  const contentsIdOf = (tabId: string): number | undefined => {
+    try { return nativeBridge.getWebview(tabId)?.getWebContentsId?.() || undefined; } catch { return undefined; }
+  };
+  const tabOfContents = (webContentsId: number) => currentTabsRef.current.find((t) => contentsIdOf(t.id) === webContentsId);
+
+  const guardLeave = useCallback(async (tabIds: string[], mode: LeaveMode, action: () => void) => {
+    const api = window.electronAPI?.pageLeave;
+    const pages = new Map<number, string>();
+    for (const tabId of tabIds) {
+      const contentsId = contentsIdOf(tabId);
+      if (contentsId) pages.set(contentsId, tabId);
+    }
+    if (!api || pages.size === 0) return action();
+    const unsaved = await api.check([...pages.keys()]).catch(() => [] as number[]);
+    const unsavedTabs = unsaved.map((id) => currentTabsRef.current.find((t) => t.id === pages.get(id))).filter((t): t is BrowserTab => Boolean(t));
+    if (unsavedTabs.length === 0) return action();
+    // One question at a time: a second Ctrl+W while it is open does nothing
+    if (leavePromptRef.current) return;
+    if (unsavedTabs.length === 1) setActiveTabId(unsavedTabs[0].id);
+    setLeavePrompt({
+      mode,
+      tabs: unsavedTabs,
+      answer: async (leave) => {
+        setLeavePrompt(null);
+        if (!leave) return;
+        if (mode === 'leave') await api.allow(unsaved).catch(() => false);
+        action();
+      },
+    });
+  }, []);
+
+  // A navigation the page itself started waits in the main process for the answer
+  useEffect(() => {
+    const api = window.electronAPI;
+    const offRequest = api?.on?.('page-leave-request', ({ requestId, webContentsId }: { requestId: number; webContentsId: number }) => {
+      const tab = tabOfContents(webContentsId);
+      if (!tab || leavePromptRef.current) {
+        api.pageLeave?.answer(requestId, false);
+        return;
+      }
+      setActiveTabId(tab.id);
+      setLeavePrompt({
+        mode: 'leave',
+        tabs: [tab],
+        requestId,
+        answer: (leave) => {
+          setLeavePrompt(null);
+          api.pageLeave?.answer(requestId, leave);
+        },
+      });
+    });
+    const offDone = api?.on?.('page-leave-done', ({ requestId }: { requestId: number }) => {
+      setLeavePrompt((prev) => (prev?.requestId === requestId ? null : prev));
+    });
+    return () => {
+      offRequest?.();
+      offDone?.();
+    };
+  }, []);
+
+  // ---- Logins asked by sites (electron/http-auth.cjs): shown over the tab that needs one ----
+  const [authRequests, setAuthRequests] = useState<HttpAuthRequest[]>([]);
+  useEffect(() => {
+    const offRequest = window.electronAPI?.on?.('http-auth-request', (request: HttpAuthRequest) => setAuthRequests((prev) => [...prev, request]));
+    const offDone = window.electronAPI?.on?.('http-auth-done', ({ requestId }: { requestId: number }) =>
+      setAuthRequests((prev) => prev.filter((r) => r.requestId !== requestId))
+    );
+    return () => {
+      offRequest?.();
+      offDone?.();
+    };
+  }, []);
+  const authRequest = authRequests.find((r) => r.webContentsId === null || r.webContentsId === contentsIdOf(activeTabId));
+
+  // ---- Printing and PDF ----
+  const handlePageAction = useCallback(async (action: 'print' | 'save-pdf', tabId: string) => {
+    const api = window.electronAPI;
+    const tab = currentTabsRef.current.find((t) => t.id === tabId);
+    const contentsId = contentsIdOf(tabId);
+    const say = (key: TranslationKey, params?: Record<string, string>) => showNotice(translate(normalizeLanguage(languageRef.current), key, params), 'error');
+    if (!api || !tab || !contentsId || tab.url.startsWith('freedom://')) return say('print.nothing');
+    const result: { ok: boolean; canceled?: boolean; noPrinter?: boolean; error?: string; id?: string; path?: string; size?: number } | undefined = await (action === 'print' ? api.printTab?.(contentsId) : api.saveTabAsPdf?.(contentsId))?.catch((err: Error) => ({ ok: false, canceled: false, error: err.message }));
+    if (!result || result.canceled) return;
+    if (result.noPrinter) return say('print.noPrinter');
+    if (!result.ok) return say(action === 'print' ? 'print.failed' : 'print.pdfFailed', { error: result.error || '' });
+    if (result.path && result.id) {
+      const file: DownloadItem = {
+        id: result.id, isPrivate: tab.isPrivate, filename: result.path.split(/[\\/]/).pop() || 'page.pdf', url: tab.url, filepath: result.path,
+        totalBytes: result.size || 0, receivedBytes: result.size || 0, state: 'completed', startTime: Date.now(), speedBps: 0,
+      };
+      setDownloads((prev) => [file, ...prev]);
+      setIsDownloadsOpen(true);
+    }
+  }, []);
+  const languageRef = useRef(settings.language);
+  languageRef.current = settings.language;
+
+  const closeTabNow = useCallback(
     (id: string) => {
+      // The question before closing takes a moment: the tab may be gone already
+      if (!tabs.some((t) => t.id === id)) return;
       // Destroy native WebKitGTK / WebView2 child webview if active
       nativeBridge.closeNativeTab(id);
       frcService.removeSerializedTabSession(id);
@@ -724,6 +841,9 @@ export default function App() {
     },
     [tabs, activeTabId]
   );
+  const closeTabRef = useRef(closeTabNow);
+  closeTabRef.current = closeTabNow;
+  const handleCloseTab = useCallback((id: string) => void guardLeave([id], 'close', () => closeTabRef.current(id)), [guardLeave]);
 
   // Session Restore & Application Close Handlers
   // "Remember my choice" in the close dialog, or Settings → Main → When closing with open tabs
@@ -750,7 +870,7 @@ export default function App() {
     nativeBridge.forceClose();
   }, [clearDataOnExit]);
 
-  const handleAttemptClose = useCallback(() => {
+  const attemptCloseNow = useCallback(() => {
     // "Open the tabs of the last session" keeps them even when only the New Tab page is open
     const action = closeAction(settings);
     if (action === 'save') {
@@ -761,14 +881,21 @@ export default function App() {
       setShowCloseConfirmModal(true);
     }
   }, [tabs, settings.onCloseWithTabs, settings.startupBehavior, closeKeepingTabs, closeDiscardingTabs]);
+  const attemptCloseRef = useRef(attemptCloseNow);
+  attemptCloseRef.current = attemptCloseNow;
+  const guardQuit = useCallback((action: () => void) => void guardLeave(currentTabsRef.current.map((t) => t.id), 'quit', action), [guardLeave]);
+  const handleAttemptClose = useCallback(() => guardQuit(() => attemptCloseRef.current()), [guardQuit]);
 
   // Settings → "Restart now": the open tabs come back when restoreTabsAfterRestart is on
-  const handleRelaunch = useCallback(() => {
+  const relaunchNow = useCallback(() => {
     if (settings.restoreTabsAfterRestart || alwaysKeepsTabs(settings)) SessionRestoreService.saveSession(tabs, activeTabId, tabGroupsRef.current);
     else SessionRestoreService.clearSavedSession();
     if (settings.clearBrowsingDataOnExit) clearLocalBrowsingData();
     window.electronAPI?.relaunchApp?.();
   }, [tabs, activeTabId, settings.restoreTabsAfterRestart, settings.startupBehavior, settings.clearBrowsingDataOnExit]);
+  const relaunchRef = useRef(relaunchNow);
+  relaunchRef.current = relaunchNow;
+  const handleRelaunch = useCallback(() => guardQuit(() => relaunchRef.current()), [guardQuit]);
 
   const handleConfirmCloseWithoutSaving = useCallback((remember: boolean) => {
     if (remember) rememberCloseChoice('discard');
@@ -966,7 +1093,9 @@ export default function App() {
     setDownloads((prev) => prev.filter((d) => d.id !== id));
   }, []);
 
-  const handleNavigate = useCallback(
+  const activePageIdRef = useRef(activeTab?.id);
+  activePageIdRef.current = activeTab?.id;
+  const navigateNow = useCallback(
     (url: string, targetId?: string) => {
       const destId = targetId || activeTab?.id;
       if (!destId) return;
@@ -1037,8 +1166,19 @@ export default function App() {
     },
     [activeTab, tabs]
   );
+  const navigateRef = useRef(navigateNow);
+  navigateRef.current = navigateNow;
+  const handleNavigate = useCallback((url: string, targetId?: string) => {
+    const destId = targetId || activePageIdRef.current;
+    if (!destId) return;
+    const here = currentTabsRef.current.find((t) => t.id === destId)?.url || '';
+    const opensWindow = /^freedom:\/\/(settings|taskmanager|downloads|about)$/.test(url);
+    const samePage = url.includes('#') && url.split('#')[0] === here.split('#')[0];
+    if (opensWindow || samePage) navigateRef.current(url, destId);
+    else void guardLeave([destId], 'leave', () => navigateRef.current(url, destId));
+  }, [guardLeave]);
 
-  const handleBack = useCallback(async () => {
+  const backNow = useCallback(async () => {
     if (!activeTab) return;
     if (activeTab.url.startsWith('freedom://')) return;
     const wentBack = await nativeBridge.goBackNative(activeTab.id);
@@ -1065,15 +1205,25 @@ export default function App() {
       )
     );
   }, [activeTab]);
+  const backRef = useRef(backNow);
+  backRef.current = backNow;
+  const handleBack = useCallback(() => {
+    if (activePageIdRef.current) void guardLeave([activePageIdRef.current], 'leave', () => backRef.current());
+  }, [guardLeave]);
 
-  const handleForward = useCallback(() => {
+  const forwardNow = useCallback(() => {
     if (!activeTab) return;
     if (!activeTab.url.startsWith('freedom://')) {
       nativeBridge.goForwardNative(activeTab.id);
     }
   }, [activeTab]);
+  const forwardRef = useRef(forwardNow);
+  forwardRef.current = forwardNow;
+  const handleForward = useCallback(() => {
+    if (activePageIdRef.current) void guardLeave([activePageIdRef.current], 'leave', () => forwardRef.current());
+  }, [guardLeave]);
 
-  const handleReload = useCallback(() => {
+  const reloadNow = useCallback(() => {
     if (!activeTab) return;
     if (!activeTab.url.startsWith('freedom://')) {
       nativeBridge.reloadNative(activeTab.id);
@@ -1089,6 +1239,16 @@ export default function App() {
       );
     }, 600);
   }, [activeTab]);
+  const reloadRef = useRef(reloadNow);
+  reloadRef.current = reloadNow;
+  const handleReload = useCallback(() => {
+    if (activePageIdRef.current) void guardLeave([activePageIdRef.current], 'leave', () => reloadRef.current());
+  }, [guardLeave]);
+
+  const handleHardReload = useCallback(() => {
+    const tabId = activePageIdRef.current;
+    if (tabId) void guardLeave([tabId], 'leave', () => nativeBridge.reloadTab(tabId, true));
+  }, [guardLeave]);
 
   const handleWakeTab = useCallback((tabId: string) => {
     const session = frcService.getSerializedTabSession(tabId);
@@ -1190,7 +1350,7 @@ export default function App() {
     [tabs]
   );
 
-  const handleCloseTabsFromSite = useCallback(
+  const closeTabsFromSiteNow = useCallback(
     (hostname: string) => {
       const target = TabSortService.extractHostname(hostname).toLowerCase();
       const matchingTabs = tabs.filter(
@@ -1241,8 +1401,15 @@ export default function App() {
     },
     [tabs, activeTabId]
   );
+  const closeTabsFromSiteRef = useRef(closeTabsFromSiteNow);
+  closeTabsFromSiteRef.current = closeTabsFromSiteNow;
+  const handleCloseTabsFromSite = useCallback((hostname: string) => {
+    const target = TabSortService.extractHostname(hostname).toLowerCase();
+    const ids = currentTabsRef.current.filter((t) => TabSortService.extractHostname(t.url).toLowerCase() === target).map((t) => t.id);
+    void guardLeave(ids, 'close', () => closeTabsFromSiteRef.current(hostname));
+  }, [guardLeave]);
 
-  const handleCloseOtherTabs = useCallback(
+  const closeOtherTabsNow = useCallback(
     (tabId: string) => {
       const toClose = tabs.filter((t) => t.id !== tabId);
       toClose.forEach((t) => {
@@ -1260,8 +1427,13 @@ export default function App() {
     },
     [tabs]
   );
+  const closeOtherTabsRef = useRef(closeOtherTabsNow);
+  closeOtherTabsRef.current = closeOtherTabsNow;
+  const handleCloseOtherTabs = useCallback((tabId: string) => {
+    void guardLeave(currentTabsRef.current.filter((t) => t.id !== tabId).map((t) => t.id), 'close', () => closeOtherTabsRef.current(tabId));
+  }, [guardLeave]);
 
-  const handleCloseTabsToRight = useCallback(
+  const closeTabsToRightNow = useCallback(
     (tabId: string) => {
       const index = tabs.findIndex((t) => t.id === tabId);
       if (index === -1) return;
@@ -1281,18 +1453,19 @@ export default function App() {
     },
     [tabs, activeTabId]
   );
+  const closeTabsToRightRef = useRef(closeTabsToRightNow);
+  closeTabsToRightRef.current = closeTabsToRightNow;
+  const handleCloseTabsToRight = useCallback((tabId: string) => {
+    const list = currentTabsRef.current;
+    void guardLeave(list.slice(list.findIndex((t) => t.id === tabId) + 1).map((t) => t.id), 'close', () => closeTabsToRightRef.current(tabId));
+  }, [guardLeave]);
 
   const handleReloadTab = useCallback(
     (tabId: string) => {
       if (tabId === activeTabId) {
         handleReload();
       } else {
-        const wv = nativeBridge.getWebview(tabId);
-        if (wv && typeof wv.reload === 'function') {
-          try {
-            wv.reload();
-          } catch {}
-        }
+        void guardLeave([tabId], 'leave', () => nativeBridge.reloadTab(tabId));
       }
     },
     [activeTabId, handleReload]
@@ -1407,7 +1580,7 @@ export default function App() {
     }
   }, [activeTab?.groupId, tabGroups]);
 
-  const handleCloseGroup = useCallback(
+  const closeGroupNow = useCallback(
     (groupId: string) => {
       const toClose = tabs.filter((t) => t.groupId === groupId);
       if (toClose.length === 0) return;
@@ -1437,6 +1610,11 @@ export default function App() {
     },
     [tabs, activeTabId, handleNewTab]
   );
+  const closeGroupRef = useRef(closeGroupNow);
+  closeGroupRef.current = closeGroupNow;
+  const handleCloseGroup = useCallback((groupId: string) => {
+    void guardLeave(currentTabsRef.current.filter((t) => t.groupId === groupId).map((t) => t.id), 'close', () => closeGroupRef.current(groupId));
+  }, [guardLeave]);
 
   const handleSortTabs = useCallback(
     async (mode: TabSortMode) => {
@@ -1752,7 +1930,7 @@ export default function App() {
     [handleNavigate]
   );
 
-  const handlePaneBack = useCallback(
+  const paneBackNow = useCallback(
     (tabId: string) => {
       const target = tabs.find((t) => t.id === tabId);
       if (!target) return;
@@ -1762,8 +1940,13 @@ export default function App() {
     },
     [tabs]
   );
+  const paneBackRef = useRef(paneBackNow);
+  paneBackRef.current = paneBackNow;
+  const handlePaneBack = useCallback((tabId: string) => {
+    void guardLeave([tabId], 'leave', () => paneBackRef.current(tabId));
+  }, [guardLeave]);
 
-  const handlePaneForward = useCallback(
+  const paneForwardNow = useCallback(
     (tabId: string) => {
       const target = tabs.find((t) => t.id === tabId);
       if (!target) return;
@@ -1773,8 +1956,13 @@ export default function App() {
     },
     [tabs]
   );
+  const paneForwardRef = useRef(paneForwardNow);
+  paneForwardRef.current = paneForwardNow;
+  const handlePaneForward = useCallback((tabId: string) => {
+    void guardLeave([tabId], 'leave', () => paneForwardRef.current(tabId));
+  }, [guardLeave]);
 
-  const handlePaneReload = useCallback(
+  const paneReloadNow = useCallback(
     (tabId: string) => {
       const target = tabs.find((t) => t.id === tabId);
       if (!target) return;
@@ -1792,6 +1980,11 @@ export default function App() {
     },
     [tabs]
   );
+  const paneReloadRef = useRef(paneReloadNow);
+  paneReloadRef.current = paneReloadNow;
+  const handlePaneReload = useCallback((tabId: string) => {
+    void guardLeave([tabId], 'leave', () => paneReloadRef.current(tabId));
+  }, [guardLeave]);
 
   // Webview lifecycle synchronization
   const handleTabNavigationChange = useCallback(
@@ -1924,7 +2117,7 @@ export default function App() {
         }
       );
       const unsubSearchText = (window as any).electronAPI.on('webview-search-text', ({ text, isPrivate }: { text: string; isPrivate?: boolean }) => {
-        const targetUrl = SearchEngineService.resolveInputToUrl(text, settings.defaultSearchEngine);
+        const targetUrl = SearchEngineService.searchUrl(text, settings.defaultSearchEngine);
         handleNewTab(targetUrl, { isPrivate });
       });
       const unsubDlStart = (window as any).electronAPI.on('download-start', (item: DownloadItem) => {
@@ -2004,6 +2197,10 @@ export default function App() {
         });
       });
 
+      const unsubPageAction = (window as any).electronAPI.on('webview-page-action', ({ webContentsId, action }: { webContentsId: number; action: 'print' | 'save-pdf' }) => {
+        const tab = tabOfContents(webContentsId);
+        if (tab) void handlePageAction(action, tab.id);
+      });
       const unsubShortcut = (window as any).electronAPI.on('webview-shortcut', (action: string) => {
         switch (action) {
           case 'new-tab':
@@ -2030,6 +2227,9 @@ export default function App() {
           case 'find-in-page':
             setFindState((prev) => ({ ...prev, isOpen: !prev.isOpen }));
             break;
+          case 'print':
+            if (activePageIdRef.current) void handlePageAction('print', activePageIdRef.current);
+            break;
           case 'open-history':
             setIsHistoryOpen((prev) => !prev);
             break;
@@ -2043,7 +2243,7 @@ export default function App() {
             handleReload();
             break;
           case 'hard-reload':
-            if (activeTab) nativeBridge.reloadTab(activeTab.id, true);
+            handleHardReload();
             break;
         }
       });
@@ -2059,6 +2259,7 @@ export default function App() {
         unsubZoomIn?.();
         unsubZoomOut?.();
         unsubZoomReset?.();
+        unsubPageAction?.();
         unsubShortcut?.();
       };
     }
@@ -2158,6 +2359,13 @@ export default function App() {
         return;
       }
 
+      // Ctrl+P: Print
+      if (isCtrlOrCmd && !e.shiftKey && keyIs(e, 'p')) {
+        e.preventDefault();
+        if (activePageIdRef.current) void handlePageAction('print', activePageIdRef.current);
+        return;
+      }
+
       // Ctrl+F: Find in page
       if (isCtrlOrCmd && !e.shiftKey && keyIs(e, 'f')) {
         e.preventDefault();
@@ -2196,7 +2404,7 @@ export default function App() {
       // Ctrl+Shift+R: Hard reload
       if (isCtrlOrCmd && e.shiftKey && keyIs(e, 'r')) {
         e.preventDefault();
-        if (activeTab) nativeBridge.reloadTab(activeTab.id, true);
+        handleHardReload();
         return;
       }
 
@@ -2545,6 +2753,14 @@ export default function App() {
     window.addEventListener('pointercancel', onUp);
   };
 
+  const omniboxData = {
+    tabs,
+    engines: settings.searchEngines,
+    engineId: settings.defaultSearchEngine,
+    searchSuggestions: settings.searchSuggestions,
+    onSwitchTab: handleSelectTab,
+  };
+
   const navigationBar = (
     <Navigation
       dock={toolbarDock}
@@ -2582,6 +2798,8 @@ export default function App() {
       onToggleBookmark={handleToggleBookmark}
       onOpenBookmarks={() => setIsBookmarksOpen((v) => !v)}
       onOpenHistory={() => setIsHistoryOpen((v) => !v)}
+      onPrint={() => activeTab && handlePageAction('print', activeTab.id)}
+      onSavePdf={() => activeTab && handlePageAction('save-pdf', activeTab.id)}
       onToggleFind={() => setFindState((prev) => ({ ...prev, isOpen: !prev.isOpen }))}
       onOpenBlockedPopup={(url) => handleNewTab(url, { isPrivate: activeTab?.isPrivate })}
       zoomLevel={activeTab?.zoomLevel || 100}
@@ -2650,6 +2868,7 @@ export default function App() {
       }
     >
       <PanelProvider value={panels}>
+    <OmniboxProvider value={omniboxData}>
       <div
         id="freedom-browser-app"
       className={`relative flex flex-col h-screen w-screen overflow-hidden text-white font-sans select-none ${
@@ -3040,6 +3259,7 @@ export default function App() {
           key={availableUpdate.version}
           update={availableUpdate}
           activeDownloads={downloads.filter((d) => d.state === 'progressing').length}
+          confirmLeave={guardQuit}
           onBeforeInstall={() => {
             if (settings.restoreTabsAfterRestart || alwaysKeepsTabs(settings)) SessionRestoreService.saveSession(tabs, activeTabId, tabGroupsRef.current);
           }}
@@ -3080,7 +3300,20 @@ export default function App() {
         onConfirmSaveAndClose={handleConfirmSaveAndClose}
         onCancel={handleCancelClose}
       />
+
+      {leavePrompt && <LeavePageDialog mode={leavePrompt.mode} tabs={leavePrompt.tabs} onAnswer={leavePrompt.answer} />}
+      {authRequest && !leavePrompt && (
+        <HttpAuthDialog
+          key={authRequest.requestId}
+          request={authRequest}
+          onAnswer={(login) => {
+            setAuthRequests((prev) => prev.filter((r) => r.requestId !== authRequest.requestId));
+            window.electronAPI?.httpAuth?.answer(authRequest.requestId, login);
+          }}
+        />
+      )}
     </div>
+    </OmniboxProvider>
     </PanelProvider>
     </I18nProvider>
   );

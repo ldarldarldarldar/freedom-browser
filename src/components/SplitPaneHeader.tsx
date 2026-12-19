@@ -12,10 +12,11 @@ import {
   Search,
 } from 'lucide-react';
 import { BrowserTab } from '../browser/types';
-import { SearchEngineId } from '../settings/types';
 import { SearchEngineService } from '../services/searchEngineService';
 import { SplitPane } from '../services/splitViewService';
 import { useTranslation } from '../i18n';
+import { useOmnibox } from '../hooks/useOmnibox';
+import { SuggestionList } from './SuggestionList';
 
 interface SplitPaneHeaderProps {
   paneIndex: number;
@@ -33,7 +34,6 @@ interface SplitPaneHeaderProps {
   onNavigate: (tabId: string, url: string) => void;
   onSwitchTab: (paneId: string, targetTabId: string) => void;
   onNewTabInPane: (paneId: string) => void;
-  defaultSearchEngine: SearchEngineId;
 }
 
 export const SplitPaneHeader: React.FC<SplitPaneHeaderProps> = ({
@@ -52,7 +52,6 @@ export const SplitPaneHeader: React.FC<SplitPaneHeaderProps> = ({
   onNavigate,
   onSwitchTab,
   onNewTabInPane,
-  defaultSearchEngine,
 }) => {
   const { t } = useTranslation();
   const [inputValue, setInputValue] = useState(
@@ -81,12 +80,15 @@ export const SplitPaneHeader: React.FC<SplitPaneHeaderProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [isTabMenuOpen]);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!inputValue.trim()) return;
-    const resolved = SearchEngineService.resolveInputToUrl(inputValue, defaultSearchEngine);
-    onNavigate(tab.id, resolved);
-  };
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const omnibox = useOmnibox({
+    value: inputValue,
+    setValue: setInputValue,
+    inputRef,
+    currentTab: tab,
+    isPrivate: Boolean(tab.isPrivate),
+    onNavigate: (url) => onNavigate(tab.id, url),
+  });
 
   const filteredTabs = allTabs.filter((tItem) => {
     if (!tabFilter.trim()) return true;
@@ -151,10 +153,12 @@ export const SplitPaneHeader: React.FC<SplitPaneHeaderProps> = ({
 
       {/* Pane Address Form */}
       <form
-        onSubmit={handleSubmit}
+        onSubmit={omnibox.onSubmit}
         onClick={(e) => e.stopPropagation()}
-        className={`flex-1 min-w-0 flex items-center h-7 px-2.5 rounded-lg border text-xs text-neutral-200 transition-all ${
-          isFocused
+        className={`relative flex-1 min-w-0 flex items-center h-7 px-2.5 rounded-lg border text-xs text-neutral-200 transition-all ${
+          omnibox.isOpen
+            ? 'bg-[var(--fb-surface)] border-emerald-500/50 rounded-b-none text-white'
+            : isFocused
             ? 'bg-[var(--fb-bg)] border-emerald-500/40 ring-1 ring-emerald-500/20 text-white'
             : 'bg-white/[0.035] hover:bg-white/[0.06] border-white/[0.08]'
         }`}
@@ -176,19 +180,23 @@ export const SplitPaneHeader: React.FC<SplitPaneHeaderProps> = ({
           )}
         </div>
         <input
+          ref={inputRef}
           type="text"
           value={inputValue}
-          onChange={(e) => setInputValue(e.target.value)}
+          {...omnibox.inputProps}
           onFocus={() => {
             setIsFocused(true);
             onSelect();
           }}
-          onBlur={() => setIsFocused(false)}
+          onBlur={() => {
+            setIsFocused(false);
+            omnibox.close();
+          }}
           placeholder={t('split.searchPlaceholder')}
           className="w-full bg-transparent text-xs text-white placeholder-neutral-500 focus:outline-none truncate font-sans"
           spellCheck={false}
-          autoComplete="off"
         />
+        {omnibox.isOpen && <SuggestionList list={omnibox.list} className="-left-px -right-px" />}
       </form>
 
       {/* Pane Actions: Tab Selector & Close */}

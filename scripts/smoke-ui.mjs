@@ -63,6 +63,7 @@ const PAGES = {
   '/one': '<title>Page One</title><h1>one</h1><a id="next" href="/two">next</a> <a id="blank" href="/three" target="_blank">new tab</a> <a id="file" href="/hello.txt" download>file</a>',
   '/two': '<title>Page Two</title><h1>two</h1>',
   '/three': '<title>Page Three</title><h1>three</h1>',
+  '/edit': '<title>Edit Page</title><h1>edit</h1><input id="text"> <a id="away" href="/two">away</a><script>addEventListener("beforeunload", (e) => { if (document.getElementById("text").value) e.preventDefault(); })</script>',
   '/popup': '<title>Popup Page</title><script>window.open("/three")</script>',
 };
 function servePage(request, response) {
@@ -70,6 +71,11 @@ function servePage(request, response) {
   if (pathname === '/hello.txt') {
     response.writeHead(200, { 'content-type': 'text/plain', 'content-disposition': 'attachment; filename="hello.txt"' });
     return response.end('hello from the smoke test');
+  }
+  if (pathname === '/secret') {
+    const allowed = request.headers.authorization === `Basic ${Buffer.from('user:пароль').toString('base64')}`;
+    response.writeHead(allowed ? 200 : 401, { 'content-type': 'text/html; charset=utf-8', ...(allowed ? {} : { 'www-authenticate': 'Basic realm="smoke", charset="UTF-8"' }) });
+    return response.end(allowed ? '<title>Secret Page</title>' : '<title>Denied</title><h1>denied</h1>');
   }
   response.writeHead(PAGES[pathname] ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' });
   return response.end(PAGES[pathname] || '<title>Missing</title>');
@@ -138,6 +144,13 @@ class Page {
     await until('the first paint of the page', () => this.eval(`document.readyState === 'complete' && performance.getEntriesByName('first-contentful-paint').length > 0`));
     const point = await this.eval(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
     for (const type of ['mousePressed', 'mouseReleased']) await this.send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+  }
+  async type(text) { for (const char of text) await this.send('Input.insertText', { text: char }); }
+  async key(key, { shift = false } = {}) {
+    const codes = { ArrowDown: 40, ArrowUp: 38, Enter: 13, Escape: 27, Delete: 46, Backspace: 8 };
+    const event = { key, code: key, windowsVirtualKeyCode: codes[key], modifiers: shift ? 8 : 0 };
+    await this.send('Input.dispatchKeyEvent', { type: key === 'Enter' ? 'keyDown' : 'rawKeyDown', ...event, ...(key === 'Enter' ? { text: '\r' } : {}) });
+    await this.send('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
   }
   escape() {
     return this.eval(`setTimeout(() => (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true })), 0) && 0`);
@@ -287,6 +300,117 @@ async function main() {
       const api = window.electronAPI.siteSettings; const set = await api.set(id, 'javascript', 'block'); const listed = (await api.list()).length; await api.remove(set.site, 'javascript'); return [set.rules.javascript, listed, (await api.list()).length]; })()`);
     equal(rules, ['block', 1, 0], 'rules');
   });
+  const lines = () => ui.eval(`[...document.querySelectorAll('[data-omnibox-list] li')].map((li) => li.dataset.kind + ' ' + li.textContent)`);
+  const startTyping = async (text) => {
+    await ui.eval(`(() => { const input = document.getElementById('browser-omnibar-input'); input.focus(); input.select(); })()`);
+    await ui.type(text);
+  };
+  await step('suggestions: visited site, open tab, history, command', async () => {
+    const host = site.replace('http://', '');
+    await startTyping('127.0');
+    await until('the finished address', async () => (await addressBar()) === host);
+    equal(await ui.eval(`(() => { const i = document.getElementById('browser-omnibar-input'); return i.value.slice(i.selectionStart, i.selectionEnd); })()`), host.slice(5), 'selected rest');
+    await ui.key('Backspace');
+    await until('only the typed part after Backspace', async () => (await addressBar()) === '127.0');
+    await ui.key('Escape');
+    await until('a closed list', async () => (await lines()).length === 0);
+
+    await startTyping('Page Two');
+    await until('a visited page in the list', async () => (await lines()).some((l) => l.startsWith('history Page Two')));
+    await ui.key('ArrowDown');
+    await until('its address in the bar', async () => (await addressBar()).endsWith('/two'));
+    await ui.key('Delete', { shift: true });
+    await until('the page gone from the list', async () => !(await lines()).some((l) => l.startsWith('history Page Two')));
+    equal(await ui.eval(`JSON.parse(localStorage.getItem('freedom_browser_history_v1')).filter((h) => h.url.endsWith('/two')).length`), 0, 'visits left');
+
+    await startTyping('yt cats');
+    await until('the command', async () => JSON.stringify(await lines()) === JSON.stringify(['search catsSearch YouTube']));
+    await startTyping('Page One');
+    const count = await tabCount();
+    await until('the open tab in the list', async () => (await lines())[1]?.startsWith('tab Page One'));
+    await ui.key('ArrowDown');
+    await ui.key('Enter');
+    await until('the switch to that tab', async () => (await addressBar()).endsWith('/one'));
+    equal(await tabCount(), count, 'tabs');
+  });
+  await step('a page with unsaved text is not lost without a question', async () => {
+    await open(`${site}/edit`);
+    const page = await Page.attach(await webview(`${site}/edit`));
+    const text = () => page.eval(`document.getElementById('text')?.value`);
+    const answer = async (id) => { await ui.click(id); await until('the question to close', async () => !(await ui.has('#leave-page-dialog'))); };
+    await page.realClick('#text');
+    await page.type('draft');
+    const count = await tabCount();
+    await page.realClick('#away');
+    await until('a question about the link', () => ui.has('#leave-page-dialog'));
+    await answer('#leave-page-stay');
+    for (const button of ['#nav-btn-reload', '#nav-btn-back']) {
+      await ui.click(button);
+      await until(`a question after ${button}`, () => ui.has('#leave-page-dialog'));
+      await answer('#leave-page-stay');
+    }
+    await open(`${site}/one`);
+    await until('a question about a new address', () => ui.has('#leave-page-dialog'));
+    await answer('#leave-page-stay');
+    const closeActive = `setTimeout(() => document.querySelector('#browser-tab-bar [data-tab-active="true"] [id^="tab-close-"]').click(), 0) && 0`;
+    await ui.eval(closeActive);
+    await until('a question about closing', () => ui.has('#leave-page-dialog'));
+    await answer('#leave-page-stay');
+    await ui.eval('setTimeout(() => window.electronAPI.closeWindow?.(), 0) && 0');
+    if (await ui.eval('Boolean(window.electronAPI.closeWindow)')) {
+      await until('a question about the window', () => ui.has('#leave-page-dialog'));
+      await answer('#leave-page-stay');
+    }
+    equal([await text(), await tabCount()], ['draft', count], 'text and tabs after staying');
+    await page.realClick('#away');
+    await until('the question again', () => ui.has('#leave-page-dialog'));
+    await answer('#leave-page-leave');
+    await webview(`${site}/two`);
+  });
+  await step('a site login: refused, accepted, not asked twice', async () => {
+    const fill = async (password) => {
+      await until('the login dialog', () => ui.has('#http-auth-dialog'));
+      for (const [id, value] of [['username', 'user'], ['password', password]]) {
+        await ui.eval(`document.getElementById('http-auth-${id}').focus()`);
+        await ui.type(value);
+      }
+      const before = await ui.eval(`(window.smokeDialog = document.getElementById('http-auth-dialog'), 0)`);
+      await ui.click('#http-auth-submit');
+      await until('the dialog to go', () => ui.eval('!window.smokeDialog.isConnected'));
+      return before;
+    };
+    await open(`${site}/secret`);
+    await fill('wrong');
+    await until('the refusal', () => ui.has('#http-auth-retry'));
+    equal(await ui.has('#http-auth-insecure'), true, 'warning about http');
+    await fill('пароль');
+    const page = await Page.attach(await webview(`${site}/secret`));
+    await until('the page behind the login', async () => (await page.eval('document.title').catch(() => '')) === 'Secret Page');
+    await page.eval('window.beforeReload = true');
+    await ui.click('#nav-btn-reload');
+    await until('a fresh page', async () => !(await page.eval('Boolean(window.beforeReload)').catch(() => true)));
+    equal([await page.eval('document.title'), await ui.has('#http-auth-dialog')], ['Secret Page', false], 'after a reload');
+  }, { expectedErrors: /401/ });
+  await step('a search engine is added in Settings and works as a command', async () => {
+    const nav = '#freedom-settings-dialog button[class*="text-left text-xs"]';
+    await ui.click('#sidebar-settings');
+    await until('the settings dialog', () => ui.has('#freedom-settings-dialog'));
+    await ui.eval(`setTimeout(() => document.querySelectorAll('${nav}')[1].click(), 0) && 0`);
+    await ui.click('#search-engine-add');
+    const put = async (id, value) => { await until(id, () => ui.has(id)); await ui.eval(`(() => { const i = document.querySelector('${id}'); i.focus(); i.select(); })()`); await ui.type(value); };
+    await put('#search-engine-name', 'Smoke');
+    await put('#search-engine-keyword', 'yt');
+    await put('#search-engine-url', `${site}/two?q=%s`);
+    await ui.click('#search-engine-save');
+    await until('a taken command refused', () => ui.has('#search-engine-problem'));
+    await put('#search-engine-keyword', 'sm');
+    await ui.click('#search-engine-save');
+    await until('the new engine', () => ui.eval(`document.getElementById('search-engine-list').textContent.includes('Smoke')`));
+    await ui.click('#freedom-settings-dialog button');
+    await until('settings to close', async () => !(await ui.has('#freedom-settings-dialog')));
+    await open('sm two words');
+    await webview(`${site}/two?q=two%20words`);
+  });
   await step('a file downloads', async () => {
     await ui.click('#btn-new-tab');
     await until('the new tab page', () => ui.has('#newtab-search'));
@@ -391,7 +515,7 @@ async function main() {
   });
 }
 
-const watchdog = setTimeout(() => { console.error('Smoke test: overall timeout'); killTree(); process.exit(1); }, 240000);
+const watchdog = setTimeout(() => { console.error('Smoke test: overall timeout'); killTree(); process.exit(1); }, 420000);
 try {
   await main();
 } catch (err) {

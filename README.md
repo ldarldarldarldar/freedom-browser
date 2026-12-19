@@ -14,12 +14,12 @@
 2. **Programming** — Integrated developer console, network inspector, WebAssembly & DOM inspection.
 3. **Speed** — Low RAM usage, idle tab hibernation, hardware acceleration, and rapid startup.
 
-> **Freedom Browser 0.6.6-5** — neon Vice City theme by default (Graphite and other presets in Settings), built on **Electron + Chromium**.
+> **Freedom Browser 0.6.7** — neon Vice City theme by default (Graphite and other presets in Settings), built on **Electron + Chromium**.
 >
 > ```bash
 > npm ci
-> npm run build:appimage   # release/Freedom-Browser-0.6.6-5-x86_64.AppImage
-> npm run build:win        # release/Freedom-Browser-0.6.6-5-x64-Setup.exe — installer (CI builds it on windows-latest)
+> npm run build:appimage   # release/Freedom-Browser-0.6.7-x86_64.AppImage
+> npm run build:win        # release/Freedom-Browser-0.6.7-x64-Setup.exe — installer (CI builds it on windows-latest)
 > ```
 > Design tokens and the redesign notes: [REDESIGN_REPORT.md](REDESIGN_REPORT.md).
 
@@ -54,6 +54,10 @@ Freedom delivers compatibility with modern web standards:
 │   ├── permissions.cjs                # Per-site permission prompts and decisions
 │   ├── download-names.cjs             # Safe, non-colliding download file names
 │   ├── net-privacy.cjs                # HTTPS-only upgrades and DNS-over-HTTPS options
+│   ├── page-leave.cjs                 # "Leave this page?" for pages with unsaved changes
+│   ├── http-auth.cjs                  # Logins asked by sites and proxies (HTTP authentication)
+│   ├── print.cjs                      # Printing and "Save as PDF"
+│   ├── search-suggest.cjs             # Search engine suggestions for the address bar (off by default)
 │   ├── updater.cjs, update-core.cjs   # Signed self-update (update.json)
 │   └── leveldb-reader.cjs             # One-time migration of old file:// localStorage
 ├── src/                               # Browser UI (React + TypeScript, built by Vite into dist/)
@@ -120,6 +124,7 @@ Freedom has **ZERO remote telemetry by default**:
 - **Spell check** (`Settings -> Main`, on by default) uses Chromium's Hunspell dictionaries for Russian and English, which Chromium downloads once from Google's servers. Turn it off and nothing is downloaded.
 - **HTTPS-only mode** (`Settings -> Privacy`, off by default): top-level `http://` pages are opened over `https://`; when a site has no HTTPS the browser shows a warning and lets you open the HTTP page for the rest of the session. Local network and IP addresses are never upgraded.
 - **Secure DNS** (`Settings -> Privacy`, off by default): Cloudflare, Quad9, AdGuard, Mullvad or your own DoH server, in strict mode — if the server cannot be reached, names do not resolve instead of silently going to your provider.
+- **Address bar suggestions** come from open tabs, bookmarks and history on this device. `Settings -> Search -> Suggestions from the search engine` (off by default) also sends what you type there to the chosen search engine, without cookies and never in incognito; addresses are not sent.
 - **Telemetry Setting**: Under `Settings -> Telemetry`, a single switch controls `[ OFF ] Local diagnostic logs`.
 - When enabled, logs are written strictly to the local device (`~/.config/freedom-browser/diagnostic.log` on Linux or `%APPDATA%\freedom-browser\diagnostic.log` on Windows) and can be cleared or exported by the user at any time.
 

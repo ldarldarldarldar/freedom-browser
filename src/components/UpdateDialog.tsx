@@ -10,6 +10,8 @@ interface UpdateDialogProps {
   activeDownloads: number;
   /** Saves the open tabs: they come back after the restart */
   onBeforeInstall: () => void;
+  /** Runs the action at once, or after the question about pages with unsaved changes */
+  confirmLeave: (action: () => void) => void;
   onOpenUrl: (url: string) => void;
   onClose: () => void;
 }
@@ -24,7 +26,7 @@ const ERROR_TEXT: Record<string, TranslationKey> = {
 const toMegabytes = (bytes: number) => (bytes / (1024 * 1024)).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0);
 
 /** "Update available": changelog, then one click downloads, verifies, installs and restarts. */
-export const UpdateDialog: React.FC<UpdateDialogProps> = ({ update, activeDownloads, onBeforeInstall, onOpenUrl, onClose }) => {
+export const UpdateDialog: React.FC<UpdateDialogProps> = ({ update, activeDownloads, onBeforeInstall, confirmLeave, onOpenUrl, onClose }) => {
   const { t, language } = useTranslation();
   const [phase, setPhase] = useState<Phase>('available');
   const [progress, setProgress] = useState({ received: 0, total: update.size });
@@ -42,7 +44,7 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({ update, activeDownlo
     return window.electronAPI?.on?.('update-progress', (value: { received: number; total: number }) => setProgress(value));
   }, []);
 
-  const install = useCallback(async () => {
+  const installNow = useCallback(async () => {
     setPhase('installing');
     setIsHidden(false);
     setError(null);
@@ -52,6 +54,12 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({ update, activeDownlo
     setPhase('ready');
     setError(ERROR_TEXT[result?.error ?? ''] ?? 'update.errorGeneric');
   }, [onBeforeInstall, updates]);
+  // "Stay" leaves the dialog at "ready to restart"
+  const install = () => {
+    setPhase('ready');
+    setIsHidden(false);
+    confirmLeave(() => void installNow());
+  };
 
   const startUpdate = async () => {
     setPhase('downloading');
@@ -69,7 +77,7 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({ update, activeDownlo
       setIsHidden(false);
       return;
     }
-    await install();
+    install();
   };
 
   if (isHidden) return null;

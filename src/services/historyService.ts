@@ -106,6 +106,12 @@ export class HistoryService {
     return list;
   }
 
+  /** Every visit of one address (Shift+Delete on a suggestion); http/https and www. count as the same address */
+  public static deleteByUrl(url: string): void {
+    const bare = (u: string) => u.replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/\/$/, '');
+    this.save(this.getHistory().filter((item) => bare(item.url) !== bare(url)));
+  }
+
   public static clearToday(): HistoryItem[] {
     const startOfDay = new Date();
     startOfDay.setHours(0, 0, 0, 0);

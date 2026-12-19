@@ -19,9 +19,10 @@ import {
   Info,
   ChevronRight,
   Puzzle,
+  Search,
 } from 'lucide-react';
 import { BrowserSettings, BrowserMode, ThemePresetId, ThemePalette, BackgroundImageScale, CloseTabsAction, SecureDnsChoice } from '../settings/types';
-import { SEARCH_ENGINES } from '../settings/defaults';
+import { SearchSettings } from '../components/SearchSettings';
 import { THEME_PRESETS } from '../settings/themePresets';
 import { logger } from '../services/loggerService';
 import { nativeBridge } from '../services/nativeBridge';
@@ -102,7 +103,7 @@ interface SettingsModalProps {
   onEditLayout?: () => void;
 }
 
-type SettingsTab = 'main' | 'privacy' | 'telemetry' | 'visual' | 'performance' | 'extensions' | 'about';
+type SettingsTab = 'main' | 'search' | 'privacy' | 'telemetry' | 'visual' | 'performance' | 'extensions' | 'about';
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
@@ -322,6 +323,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {(
               [
                 { id: 'main', icon: Settings, label: t('settings.tabMain') },
+                { id: 'search', icon: Search, label: t('settings.tabSearch') },
                 { id: 'visual', icon: Palette, label: t('settings.tabVisual') },
                 { id: 'privacy', icon: Shield, label: t('settings.tabPrivacy') },
                 { id: 'extensions', icon: Puzzle, label: t('ext.title') },
@@ -1087,27 +1089,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div>
                   <label className="text-xs font-medium text-neutral-300 block mb-1.5">
-                    {t('settings.defaultSearchEngine')}
-                  </label>
-                  <select
-                    value={settings.defaultSearchEngine}
-                    onChange={(e) =>
-                      onUpdateSettings({
-                        defaultSearchEngine: e.target.value as BrowserSettings['defaultSearchEngine'],
-                      })
-                    }
-                    className="w-full max-w-xs bg-black/40 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500/50 cursor-pointer"
-                  >
-                    {SEARCH_ENGINES.map((engine) => (
-                      <option key={engine.id} value={engine.id}>
-                        {engine.name} ({engine.searchUrl})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="text-xs font-medium text-neutral-300 block mb-1.5">
                     {t('settings.downloadsDirectory')}
                   </label>
                   <div className="flex items-center gap-2 max-w-md">
@@ -1304,6 +1285,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
 
             {activeTab === 'extensions' && <ExtensionsSettings />}
+
+            {activeTab === 'search' && (
+              <SearchSettings
+                engines={settings.searchEngines}
+                defaultId={settings.defaultSearchEngine}
+                suggestions={settings.searchSuggestions}
+                onChangeEngines={(searchEngines, defaultSearchEngine) => onUpdateSettings({ searchEngines, defaultSearchEngine })}
+                onChangeSuggestions={(searchSuggestions) => onUpdateSettings({ searchSuggestions })}
+              />
+            )}
 
             {/* 5. ZERO TELEMETRY */}
             {activeTab === 'telemetry' && (

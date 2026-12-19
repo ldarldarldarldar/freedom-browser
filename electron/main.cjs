@@ -29,7 +29,10 @@ const { createWindow } = require('./window.cjs');
 // These only register handlers
 require('./bookmarks-ipc.cjs');
 require('./cert-errors.cjs');
+require('./http-auth.cjs');
 require('./memory.cjs');
+require('./print.cjs');
+require('./search-suggest.cjs');
 require('./tabs.cjs');
 require('./ui-actions.cjs');
 require('./user-data.cjs');

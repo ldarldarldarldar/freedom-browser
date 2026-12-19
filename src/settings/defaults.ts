@@ -1,38 +1,23 @@
 import { BrowserSettings, SearchEngine } from './types';
 import { THEME_PRESETS } from './themePresets';
 
+/** Engines of a new profile. The user's own list is settings.searchEngines (src/settings/searchEngines.ts). */
 export const SEARCH_ENGINES: SearchEngine[] = [
-  {
-    id: 'startpage',
-    name: 'Startpage',
-    searchUrl: 'https://www.startpage.com/sp/search?query=%s',
-    icon: '🛡️',
-  },
-  {
-    id: 'duckduckgo',
-    name: 'DuckDuckGo',
-    searchUrl: 'https://duckduckgo.com/?q=%s',
-    suggestUrl: 'https://duckduckgo.com/ac/?q=%s&type=list',
-    icon: '🦆',
-  },
-  {
-    id: 'google',
-    name: 'Google',
-    searchUrl: 'https://www.google.com/search?q=%s',
-    suggestUrl: 'https://suggestqueries.google.com/complete/search?client=chrome&q=%s',
-    icon: '🔍',
-  },
-  {
-    id: 'brave',
-    name: 'Brave Search',
-    searchUrl: 'https://search.brave.com/search?q=%s',
-    icon: '🦁',
-  },
+  // Startpage has no public suggestion address
+  { id: 'startpage', name: 'Startpage', keyword: 's', searchUrl: 'https://www.startpage.com/sp/search?query=%s' },
+  { id: 'duckduckgo', name: 'DuckDuckGo', keyword: 'd', searchUrl: 'https://duckduckgo.com/?q=%s', suggestUrl: 'https://duckduckgo.com/ac/?q=%s&type=list' },
+  { id: 'google', name: 'Google', keyword: 'g', searchUrl: 'https://www.google.com/search?q=%s', suggestUrl: 'https://suggestqueries.google.com/complete/search?client=chrome&q=%s' },
+  { id: 'brave', name: 'Brave Search', keyword: 'b', searchUrl: 'https://search.brave.com/search?q=%s', suggestUrl: 'https://search.brave.com/api/suggest?q=%s' },
+  { id: 'youtube', name: 'YouTube', keyword: 'yt', searchUrl: 'https://www.youtube.com/results?search_query=%s' },
+  { id: 'wikipedia', name: 'Wikipedia', keyword: 'w', searchUrl: 'https://%l.wikipedia.org/w/index.php?search=%s' },
+  { id: 'github', name: 'GitHub', keyword: 'gh', searchUrl: 'https://github.com/search?q=%s' },
 ];
 
 export const DEFAULT_SETTINGS: BrowserSettings = {
   // Main Settings
   defaultSearchEngine: 'startpage',
+  searchEngines: SEARCH_ENGINES,
+  searchSuggestions: false,
   startpageDefaultApplied: true,
   uiDesignVersion: 3,
   homepage: 'freedom://newtab',

@@ -167,3 +167,8 @@
   color: var(--vc-teal);
   text-shadow: 0 0 8px rgba(24, 224, 208, 0.8);
 }
+
+/* Suggestions continue the focused field: the same edge color, no glow between the two */
+:root[data-theme="vice-city"] [data-omnibox-list] {
+  border-color: var(--vc-teal);
+}

@@ -21,6 +21,8 @@ const MENU_STRINGS = {
     back: 'Back',
     forward: 'Forward',
     reload: 'Reload',
+    print: 'Print...',
+    savePdf: 'Save as PDF...',
     inspectElement: 'Inspect Element',
     noSpellingSuggestions: 'No spelling suggestions',
     addToDictionary: 'Add to Dictionary',
@@ -42,6 +44,8 @@ const MENU_STRINGS = {
     back: 'Назад',
     forward: 'Вперед',
     reload: 'Перезагрузить',
+    print: 'Печать...',
+    savePdf: 'Сохранить как PDF...',
     inspectElement: 'Исследовать элемент',
     noSpellingSuggestions: 'Нет вариантов исправления',
     addToDictionary: 'Добавить в словарь',
@@ -185,6 +189,12 @@ function showContextMenu(contents, params) {
     accelerator: 'CmdOrCtrl+R',
     click: () => { contents.reload(); },
   }));
+
+  // The UI runs both, so the result and errors show up in one place
+  const askUi = (action) => () => state.mainWindow?.webContents.send('webview-page-action', { webContentsId: contents.id, action });
+  menu.append(new MenuItem({ type: 'separator' }));
+  menu.append(new MenuItem({ label: i18n.print, accelerator: 'CmdOrCtrl+P', registerAccelerator: false, click: askUi('print') }));
+  menu.append(new MenuItem({ label: i18n.savePdf, click: askUi('save-pdf') }));
 
   // 6. Developer Tools / Inspect Element
   menu.append(new MenuItem({ type: 'separator' }));

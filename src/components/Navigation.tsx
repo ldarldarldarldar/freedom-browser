@@ -33,11 +33,12 @@ import {
   ArrowDownAZ,
   Globe,
   Columns2,
+  Printer,
+  FileDown,
 } from 'lucide-react';
 import { BrowserTab } from '../browser/types';
 import { SearchEngineId } from '../settings/types';
 import { SearchEngineService } from '../services/searchEngineService';
-import { SEARCH_ENGINES } from '../settings/defaults';
 import { nativeBridge } from '../services/nativeBridge';
 import { TabSortMode } from '../services/tabSortService';
 import { useTranslation } from '../i18n';
@@ -45,6 +46,8 @@ import { usePanel } from '../hooks/usePanel';
 import { SiteSettingsControls } from './SiteSettingsControls';
 import { useNewTabElements } from '../hooks/useNewTabElements';
 import { ResizeHandle } from './ResizeHandle';
+import { SuggestionList } from './SuggestionList';
+import { useOmnibox } from '../hooks/useOmnibox';
 
 interface NavigationProps {
   currentTab: BrowserTab | undefined;
@@ -70,6 +73,8 @@ interface NavigationProps {
   onOpenBookmarks?: () => void;
   onOpenHistory?: () => void;
   onToggleFind?: () => void;
+  onPrint?: () => void;
+  onSavePdf?: () => void;
   /** Blocked pop-up icon → an address the blocker stopped, opened in a new tab */
   onOpenBlockedPopup?: (url: string) => void;
   zoomLevel?: number;
@@ -116,6 +121,8 @@ export const Navigation: React.FC<NavigationProps> = ({
   onOpenBookmarks,
   onOpenHistory,
   onToggleFind,
+  onPrint,
+  onSavePdf,
   onOpenBlockedPopup,
   zoomLevel = 100,
   onZoomIn,
@@ -180,9 +187,15 @@ export const Navigation: React.FC<NavigationProps> = ({
     }
   };
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const omnibox = useOmnibox({ value: inputValue, setValue: setInputValue, inputRef, currentTab, isPrivate: Boolean(currentTab?.isPrivate), onNavigate });
 
-  // Sync address input when current tab changes
+  // Sync address input when current tab changes; an address being typed survives the page's own redirects
+  const shownTabId = useRef<string | undefined>(undefined);
   useEffect(() => {
+    const sameTab = shownTabId.current === currentTab?.id;
+    shownTabId.current = currentTab?.id;
+    if (sameTab && omnibox.isOpen) return;
+    omnibox.close();
     if (currentTab) {
       if (currentTab.url === 'freedom://newtab') {
         setInputValue('');
@@ -191,15 +204,6 @@ export const Navigation: React.FC<NavigationProps> = ({
       }
     }
   }, [currentTab?.id, currentTab?.url]);
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!inputValue.trim()) return;
-
-    const resolved = SearchEngineService.resolveInputToUrl(inputValue, defaultSearchEngine);
-    onNavigate(resolved);
-    inputRef.current?.blur();
-  };
 
   // Links, images and selected text dragged from a page: open the link / search the text
   const handleDragOver = (e: React.DragEvent) => {
@@ -234,7 +238,6 @@ export const Navigation: React.FC<NavigationProps> = ({
     local: t('nav.securityLocal'),
     insecure: t('nav.securityInsecure'),
   }[securityState];
-  const activeEngine = SEARCH_ENGINES.find((e) => e.id === defaultSearchEngine) || SEARCH_ENGINES[0];
 
   return (
     <header
@@ -310,7 +313,7 @@ export const Navigation: React.FC<NavigationProps> = ({
       {/* Omni Address & Search Bar */}
       <div className={`${vertical ? 'flex-none' : 'flex-1 min-w-0'} relative app-no-drag`}>
         <form
-          onSubmit={handleSubmit}
+          onSubmit={omnibox.onSubmit}
           onDragOver={handleDragOver}
           onDragLeave={() => setIsDropTarget(false)}
           onDrop={handleDrop}
@@ -318,7 +321,9 @@ export const Navigation: React.FC<NavigationProps> = ({
         >
           <div
             className={`flex items-center w-full h-7 px-2 rounded-[var(--fb-radius-md)] border transition-colors duration-150 ${
-              isFocused || isDropTarget
+              omnibox.isOpen
+                ? `bg-[var(--fb-surface)] border-emerald-500/50 text-white ${popUp ? 'rounded-t-none' : 'rounded-b-none'}`
+                : isFocused || isDropTarget
                 ? 'bg-[var(--fb-input)] border-emerald-500/50 ring-2 ring-emerald-500/15 text-white'
                 : 'bg-[var(--fb-input)] hover:bg-[var(--fb-surface-hover)] border-[var(--fb-border)] hover:border-[var(--fb-border-strong)] text-neutral-200'
             }`}
@@ -347,13 +352,15 @@ export const Navigation: React.FC<NavigationProps> = ({
               id="browser-omnibar-input"
               type="text"
               value={inputValue}
-              onChange={(e) => setInputValue(e.target.value)}
+              {...omnibox.inputProps}
               onFocus={() => setIsFocused(true)}
-              onBlur={() => setIsFocused(false)}
+              onBlur={() => {
+                setIsFocused(false);
+                omnibox.close();
+              }}
               placeholder={t('nav.searchPlaceholderEmpty')}
               className="w-full bg-transparent text-xs text-neutral-100 focus:outline-none placeholder-neutral-500 font-normal"
               spellCheck={false}
-              autoComplete="off"
             />
 
             {/* Zoom Indicator Badge (shown when not 100%) */}
@@ -372,7 +379,10 @@ export const Navigation: React.FC<NavigationProps> = ({
             {inputValue && (
               <button
                 type="button"
-                onClick={() => setInputValue('')}
+                onClick={() => {
+                  omnibox.close();
+                  setInputValue('');
+                }}
                 className="p-1 rounded-md text-neutral-500 hover:text-neutral-200 hover:bg-white/10 transition-colors"
                 title={t('nav.clearAddress')}
               >
@@ -416,6 +426,9 @@ export const Navigation: React.FC<NavigationProps> = ({
             )}
           </div>
         </form>
+        {omnibox.isOpen && (
+          <SuggestionList list={omnibox.list} up={popUp} wide={vertical} className={dock === 'left' ? 'left-0 w-[420px]' : dock === 'right' ? 'right-0 w-[420px]' : 'left-0 right-0'} />
+        )}
 
         {/* Blocked pop-ups: open one, or allow them for the site (as Chromium/Brave do) */}
         {showBlockedPopups && blockedPopups.length > 0 && (
@@ -799,6 +812,41 @@ export const Navigation: React.FC<NavigationProps> = ({
                     <span>{t('nav.findInPage')}</span>
                   </div>
                   <span className="ml-3 shrink-0 whitespace-nowrap text-[10px] font-mono text-neutral-500">Ctrl+F</span>
+                </button>
+              )}
+
+              {onPrint && (
+                <button
+                  id="menu-print"
+                  type="button"
+                  onClick={() => {
+                    setShowMenu(false);
+                    onPrint();
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-white/[0.08] flex items-center justify-between text-neutral-300 hover:text-white transition-colors"
+                >
+                  <span className="flex items-center gap-2">
+                    <Printer className="w-3.5 h-3.5 text-neutral-400" />
+                    <span>{t('nav.print')}</span>
+                  </span>
+                  <span className="ml-3 shrink-0 whitespace-nowrap text-[10px] font-mono text-neutral-500">Ctrl+P</span>
+                </button>
+              )}
+
+              {onSavePdf && (
+                <button
+                  id="menu-save-pdf"
+                  type="button"
+                  onClick={() => {
+                    setShowMenu(false);
+                    onSavePdf();
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-white/[0.08] flex items-center justify-between text-neutral-300 hover:text-white transition-colors"
+                >
+                  <span className="flex items-center gap-2">
+                    <FileDown className="w-3.5 h-3.5 text-neutral-400" />
+                    <span>{t('nav.savePdf')}</span>
+                  </span>
                 </button>
               )}
 

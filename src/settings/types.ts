@@ -1,11 +1,15 @@
-export type SearchEngineId = 'startpage' | 'duckduckgo' | 'google' | 'brave' | 'custom';
+/** Built-in engines have fixed ids (src/settings/defaults.ts), added ones a generated id */
+export type SearchEngineId = string;
 
 export interface SearchEngine {
   id: SearchEngineId;
   name: string;
-  searchUrl: string; // e.g. "https://duckduckgo.com/?q=%s"
+  /** %s is the query, %l the interface language ("ru"), e.g. "https://duckduckgo.com/?q=%s" */
+  searchUrl: string;
+  /** "yt cats" in the address bar searches this engine; empty = no command */
+  keyword: string;
+  /** Suggestions in the OpenSearch format; only built-in engines have it */
   suggestUrl?: string;
-  icon: string;
 }
 
 export type BrowserMode = 'performance' | 'quality';
@@ -72,6 +76,10 @@ export interface BrowserSettings {
   startpageDefaultApplied?: boolean;
   // Main Settings
   defaultSearchEngine: SearchEngineId;
+  /** Search engines and their commands (Settings → Search) */
+  searchEngines: SearchEngine[];
+  /** Send what is typed in the address bar to the search engine for suggestions; never in incognito */
+  searchSuggestions: boolean;
   /** Home button, and startup / new tabs when they are set to the home page (src/settings/startup.ts) */
   homepage: string;
   /** What opens at startup; 'restore-session' also keeps the tabs on every close */
