@@ -24,7 +24,7 @@ import {
 import { BrowserTab, TabLifecycleState } from '../browser/types';
 import { ProcessMetric, SystemStats } from '../taskmanager/types';
 import { frcService, FRCSettings, FRCMemoryDataPoint } from '../services/frcService';
-import { tauriBridge } from '../services/tauriBridge';
+import { nativeBridge } from '../services/nativeBridge';
 import { APP_VERSION } from '../version';
 import { useTranslation } from '../i18n';
 
@@ -61,7 +61,7 @@ export const FRCMemoryDiagnosticsPage: React.FC<FRCMemoryDiagnosticsPageProps> =
     let isMounted = true;
     const fetchStats = async () => {
       try {
-        const data = await tauriBridge.getSystemMetrics(tabs.length);
+        const data = await nativeBridge.getSystemMetrics(tabs.length);
         if (isMounted && data) {
           setStats(data.stats);
           setProcesses(data.processes || []);

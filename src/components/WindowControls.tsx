@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Minus, Square, Copy, X } from 'lucide-react';
-import { tauriBridge, isDesktopEnvironment } from '../services/tauriBridge';
+import { nativeBridge, isElectronEnvironment } from '../services/nativeBridge';
 import { useTranslation } from '../i18n';
 
 interface WindowControlsProps {
@@ -13,7 +13,7 @@ export const WindowControls: React.FC<WindowControlsProps> = ({ onClose }) => {
 
   useEffect(() => {
     // Query initial maximized state
-    tauriBridge.isWindowMaximized().then(setIsMaximized);
+    nativeBridge.isWindowMaximized().then(setIsMaximized);
 
     // Subscribe to runtime window maximize/restore events
     if ((window as any).electronAPI?.on) {
@@ -29,12 +29,12 @@ export const WindowControls: React.FC<WindowControlsProps> = ({ onClose }) => {
 
   const handleMinimize = (e: React.MouseEvent) => {
     e.stopPropagation();
-    tauriBridge.minimizeWindow();
+    nativeBridge.minimizeWindow();
   };
 
   const handleMaximize = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    const next = await tauriBridge.maximizeWindow();
+    const next = await nativeBridge.maximizeWindow();
     setIsMaximized(next);
   };
 
@@ -43,11 +43,11 @@ export const WindowControls: React.FC<WindowControlsProps> = ({ onClose }) => {
     if (onClose) {
       onClose();
     } else {
-      tauriBridge.closeWindow();
+      nativeBridge.closeWindow();
     }
   };
 
-  if (!isDesktopEnvironment()) {
+  if (!isElectronEnvironment()) {
     return null;
   }
 

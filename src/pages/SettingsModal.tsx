@@ -24,7 +24,7 @@ import { BrowserSettings, BrowserMode, ThemePresetId, ThemePalette, BackgroundIm
 import { SEARCH_ENGINES } from '../settings/defaults';
 import { THEME_PRESETS } from '../settings/themePresets';
 import { logger } from '../services/loggerService';
-import { tauriBridge } from '../services/tauriBridge';
+import { nativeBridge } from '../services/nativeBridge';
 import { useTranslation, TranslationKey } from '../i18n';
 import { FreedomMark } from '../components/FreedomLogo';
 import { APP_VERSION } from '../version';
@@ -172,10 +172,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleBrowseDownloads = async () => {
     try {
-      const chosen = await tauriBridge.chooseDownloadDir();
+      const chosen = await nativeBridge.chooseDownloadDir();
       if (chosen) {
         onUpdateSettings({ downloadsLocation: chosen });
-        await tauriBridge.setDownloadDir(chosen);
+        await nativeBridge.setDownloadDir(chosen);
       }
     } catch (err) {
       console.warn('Failed to choose download dir:', err);
@@ -196,7 +196,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         uiAnimationsEnabled: false,
         blurEffectsEnabled: false,
       });
-      tauriBridge.setBrowserMode('performance');
+      nativeBridge.setBrowserMode('performance');
     } else {
       onUpdateSettings({
         browserMode: 'quality',
@@ -205,7 +205,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         uiAnimationsEnabled: true,
         blurEffectsEnabled: true,
       });
-      tauriBridge.setBrowserMode('quality');
+      nativeBridge.setBrowserMode('quality');
     }
   };
 
@@ -1117,7 +1117,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onChange={(e) => {
                         const val = e.target.value;
                         onUpdateSettings({ downloadsLocation: val });
-                        tauriBridge.setDownloadDir(val);
+                        nativeBridge.setDownloadDir(val);
                       }}
                       className="flex-1 bg-black/40 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-emerald-500/50"
                     />
@@ -1130,7 +1130,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => tauriBridge.openDownloadFolder(settings.downloadsLocation)}
+                      onClick={() => nativeBridge.openDownloadFolder(settings.downloadsLocation)}
                       className="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs text-neutral-200 hover:text-white transition-colors shrink-0 cursor-pointer"
                       title={t('settings.openInFileManager')}
                     >

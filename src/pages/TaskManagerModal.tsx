@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { ProcessMetric, SystemStats } from '../taskmanager/types';
 import { BrowserTab } from '../browser/types';
-import { tauriBridge } from '../services/tauriBridge';
+import { nativeBridge } from '../services/nativeBridge';
 import { useTranslation } from '../i18n';
 
 interface TaskManagerModalProps {
@@ -46,7 +46,7 @@ export const TaskManagerModal: React.FC<TaskManagerModalProps> = ({
   // Poll real system metrics strictly while modal is open
   const fetchMetrics = async () => {
     try {
-      const data = await tauriBridge.getSystemMetrics(tabs.length);
+      const data = await nativeBridge.getSystemMetrics(tabs.length);
       if (data) {
         setStats(data.stats);
         setProcesses(data.processes || []);

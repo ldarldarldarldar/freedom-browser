@@ -11,6 +11,9 @@ interface Star {
   twinkleSpeed: number;
 }
 
+// The stars drift by a few pixels a second: 15 frames look the same as 60 and cost a fraction of the CPU
+const FRAME_INTERVAL_MS = 1000 / 15;
+
 interface StarCanvasProps {
   density?: StarDensity;
   intensity?: AnimationIntensity;
@@ -39,8 +42,10 @@ export const StarCanvas: React.FC<StarCanvasProps> = ({
     const ctx = canvas.getContext('2d', { alpha: true });
     if (!ctx) return;
 
-    let animationFrameId: number;
-    let isVisible = !document.hidden;
+    let frameTimer: ReturnType<typeof setTimeout> | undefined;
+    let animationFrameId = 0;
+    // Moves only in the window the user is working in; elsewhere the last frame stays on screen
+    const shouldAnimate = () => !document.hidden && document.hasFocus();
 
     // Determine star count based on density
     const starCount = density === 'low' ? 60 : density === 'high' ? 180 : 100;
@@ -72,32 +77,17 @@ export const StarCanvas: React.FC<StarCanvasProps> = ({
         if (!canvas || !canvas.parentElement) return;
         width = canvas.width = canvas.parentElement.clientWidth;
         height = canvas.height = canvas.parentElement.clientHeight;
+        draw(0); // resizing clears the canvas, and a paused animation would leave it empty
       }, 100);
     };
 
     window.addEventListener('resize', handleResize);
 
-    // Pause animation completely when window is hidden or minimized
-    const handleVisibilityChange = () => {
-      isVisible = !document.hidden;
-      cancelAnimationFrame(animationFrameId);
-      if (isVisible) {
-        lastTime = performance.now();
-        render();
-      }
-    };
-
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
     let lastTime = performance.now();
 
-    const render = () => {
-      if (!isVisible) return;
-
+    // delta: time since the previous frame, in 60 fps frames
+    const draw = (delta: number) => {
       const now = performance.now();
-      const delta = Math.min((now - lastTime) / 16.67, 2);
-      lastTime = now;
-
       ctx.clearRect(0, 0, width, height);
 
       // Render stars
@@ -112,7 +102,7 @@ export const StarCanvas: React.FC<StarCanvasProps> = ({
         }
 
         // Gentle twinkle
-        star.alpha += Math.sin(now * star.twinkleSpeed) * 0.015;
+        star.alpha += Math.sin(now * star.twinkleSpeed) * 0.015 * delta;
         star.alpha = Math.max(0.1, Math.min(0.85, star.alpha));
 
         ctx.beginPath();
@@ -122,17 +112,43 @@ export const StarCanvas: React.FC<StarCanvasProps> = ({
         ctx.fill();
       }
       ctx.globalAlpha = 1.0;
-
-      animationFrameId = requestAnimationFrame(render);
     };
 
-    render();
+    const stop = () => {
+      clearTimeout(frameTimer);
+      cancelAnimationFrame(animationFrameId);
+    };
+
+    const tick = () => {
+      const now = performance.now();
+      draw(Math.min((now - lastTime) / 16.67, 8));
+      lastTime = now;
+      frameTimer = setTimeout(() => {
+        animationFrameId = requestAnimationFrame(tick);
+      }, FRAME_INTERVAL_MS - 8); // the rest is the wait for the next display frame
+    };
+
+    const update = () => {
+      stop();
+      if (!shouldAnimate()) return;
+      lastTime = performance.now();
+      tick();
+    };
+
+    window.addEventListener('focus', update);
+    window.addEventListener('blur', update);
+    document.addEventListener('visibilitychange', update);
+
+    draw(0);
+    update();
 
     return () => {
-      cancelAnimationFrame(animationFrameId);
+      stop();
       clearTimeout(resizeTimeout);
       window.removeEventListener('resize', handleResize);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', update);
+      window.removeEventListener('blur', update);
+      document.removeEventListener('visibilitychange', update);
     };
   }, [density, intensity, enabled, particleColor]);
 

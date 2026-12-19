@@ -5,14 +5,16 @@ import { ErrorPage } from '../pages/ErrorPage';
 import { LoadError, PAGE_IS_BARE_SCRIPT, loadErrorFromHttpStatus, loadErrorFromNetError } from './loadErrors';
 import { SearchEngineId, ThemePalette } from '../settings/types';
 import { Moon, ExternalLink, Globe, ShieldCheck, GripVertical, GripHorizontal } from 'lucide-react';
-import { tauriBridge, isTauriEnvironment, isElectronEnvironment } from '../services/tauriBridge';
+import { nativeBridge, isElectronEnvironment } from '../services/nativeBridge';
 import { ZoomService } from '../services/zoomService';
 import { SearchEngineService } from '../services/searchEngineService';
 import { FaviconService } from '../services/faviconService';
 import { SplitViewState, SplitViewService, SplitLayoutType } from '../services/splitViewService';
 import { SplitPaneHeader } from '../components/SplitPaneHeader';
 import { SplitViewControlBar } from '../components/SplitViewControlBar';
-import { FRCMemoryDiagnosticsPage } from '../pages/FRCMemoryDiagnosticsPage';
+import { lazyWindow } from '../components/lazyWindow';
+
+const FRCMemoryDiagnosticsPage = lazyWindow(() => import('../pages/FRCMemoryDiagnosticsPage').then((m) => m.FRCMemoryDiagnosticsPage));
 
 interface WebviewContainerProps {
   activeTab: BrowserTab | undefined;
@@ -106,7 +108,7 @@ const ElectronWebviewTab: React.FC<{
 }) => {
   const wvRef = useRef<any>(null);
   // The src attribute is only the first URL. Later navigations go through webview.loadURL
-  // (tauriBridge.navigateNative); re-setting src after every did-navigate sync (redirects,
+  // (nativeBridge.navigateNative); re-setting src after every did-navigate sync (redirects,
   // "site.com" -> "site.com/") made the webview load each page a second time.
   const [initialSrc] = useState(tab.url);
   // Failed load shown over the webview, which stays mounted so "Try again" and the toolbar keep working
@@ -149,7 +151,7 @@ const ElectronWebviewTab: React.FC<{
     const el = wvRef.current;
     if (!el) return;
 
-    tauriBridge.registerWebview(tab.id, el);
+    nativeBridge.registerWebview(tab.id, el);
 
     const applySiteZoom = (targetUrl: string) => {
       if (!targetUrl || targetUrl.startsWith('freedom://')) return;
@@ -362,7 +364,7 @@ const ElectronWebviewTab: React.FC<{
     } catch {}
 
     return () => {
-      tauriBridge.unregisterWebview(tab.id);
+      nativeBridge.unregisterWebview(tab.id);
       el.removeEventListener('ipc-message', handleIpcMessage);
       el.removeEventListener('dom-ready', handleDomReady);
       el.removeEventListener('did-start-navigation', handleStartNavigation);
@@ -493,7 +495,6 @@ export const WebviewContainer: React.FC<WebviewContainerProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const splitWorkspaceRef = useRef<HTMLDivElement>(null);
   const isElectron = isElectronEnvironment();
-  const isTauri = isTauriEnvironment();
   const [activeDraggingDividerIndex, setActiveDraggingDividerIndex] = useState<number | null>(null);
   const [dragOrientation, setDragOrientation] = useState<'vertical' | 'horizontal'>('vertical');
 
@@ -543,48 +544,6 @@ export const WebviewContainer: React.FC<WebviewContainerProps> = ({
     splitViewState?.dividerPositions,
     onDividerChange,
   ]);
-
-  // Synchronize Tauri child webview bounds if in Tauri environment
-  useEffect(() => {
-    if (!activeTab || !isTauri) return;
-
-    if (activeTab.url.startsWith('freedom://') || activeTab.isSuspended) {
-      tauriBridge.hideNativeWebviews();
-      return;
-    }
-
-    const updateBoundsAndSwitch = () => {
-      if (!containerRef.current) return;
-      const rect = containerRef.current.getBoundingClientRect();
-      const bounds = {
-        x: Math.round(rect.left),
-        y: Math.round(rect.top),
-        width: Math.round(rect.width),
-        height: Math.round(rect.height),
-      };
-
-      if (bounds.width > 0 && bounds.height > 0) {
-        tauriBridge.createOrSwitchNativeTab(activeTab.id, activeTab.url, bounds);
-      }
-    };
-
-    updateBoundsAndSwitch();
-
-    const observer = new ResizeObserver(() => {
-      updateBoundsAndSwitch();
-    });
-
-    if (containerRef.current) {
-      observer.observe(containerRef.current);
-    }
-
-    window.addEventListener('resize', updateBoundsAndSwitch);
-
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', updateBoundsAndSwitch);
-    };
-  }, [activeTab?.id, activeTab?.url, activeTab?.isSuspended, isTauri]);
 
   if (!activeTab) {
     return (
@@ -985,20 +944,7 @@ export const WebviewContainer: React.FC<WebviewContainerProps> = ({
     );
   }
 
-  // 5. Native Tauri Desktop Mode
-  if (isTauri) {
-    return (
-      <div
-        ref={containerRef}
-        id={`native-webview-container-${activeTab.id}`}
-        className="relative w-full h-full bg-transparent overflow-hidden"
-      >
-        <div className="w-full h-full bg-transparent" />
-      </div>
-    );
-  }
-
-  // 6. Web Preview Mode (browser environment fallback)
+  // 5. Web Preview Mode (browser environment fallback)
   return (
     <div
       ref={containerRef}

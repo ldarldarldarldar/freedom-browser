@@ -1,6 +1,6 @@
 import { BrowserTab, TabLifecycleState, TabSerializedSession } from '../browser/types';
 import { SystemStats, ProcessMetric } from '../taskmanager/types';
-import { tauriBridge } from './tauriBridge';
+import { nativeBridge } from './nativeBridge';
 import { logger } from './loggerService';
 
 export type FRCOperationalMode = 'balanced' | 'aggressive' | 'unrestricted' | 'custom';
@@ -411,7 +411,7 @@ export class FRCService {
 
     let reclaimedMb = 0;
     try {
-      const result = await tauriBridge.cleanRam();
+      const result = await nativeBridge.cleanRam();
       if (result && typeof result.reclaimedMb === 'number') {
         reclaimedMb = result.reclaimedMb;
       }
@@ -420,7 +420,7 @@ export class FRCService {
     }
 
     // Immediately fetch updated real metrics after cleanup
-    const freshMetrics = await tauriBridge.getSystemMetrics(0);
+    const freshMetrics = await nativeBridge.getSystemMetrics(0);
     const afterMb = freshMetrics?.stats?.totalBrowserRamMb || Math.max(0, beforeMb - reclaimedMb);
     if (reclaimedMb === 0 && beforeMb > afterMb) {
       reclaimedMb = beforeMb - afterMb;

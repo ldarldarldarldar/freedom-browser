@@ -3,12 +3,8 @@ import { TabBar } from './components/TabBar';
 import { Navigation } from './components/Navigation';
 import { StarCanvas } from './components/StarCanvas';
 import { WebviewContainer } from './browser/WebviewContainer';
-import { TaskManagerModal } from './pages/TaskManagerModal';
-import { SettingsModal } from './pages/SettingsModal';
-import { AboutModal } from './pages/AboutModal';
 import { UpdateDialog } from './components/UpdateDialog';
 import { DownloadDrawer } from './components/DownloadDrawer';
-import { DevToolsDrawer } from './components/DevToolsDrawer';
 import { HistoryDrawer } from './components/HistoryDrawer';
 import { BookmarksDrawer } from './components/BookmarksDrawer';
 import { BookmarksBar } from './components/BookmarksBar';
@@ -19,7 +15,6 @@ import { SystemStats } from './taskmanager/types';
 import { BrowserSettings } from './settings/types';
 import { DEFAULT_SETTINGS, SEARCH_ENGINES } from './settings/defaults';
 import { Sidebar, SidebarSection } from './components/Sidebar';
-import { ViceRunOverlay } from './components/ViceRunOverlay';
 import { TabsOverview } from './components/TabsOverview';
 import { DockDropOverlay, nearestEdge } from './components/DockDropOverlay';
 import { LayoutEditBar } from './components/LayoutEditBar';
@@ -27,7 +22,7 @@ import { RESET_LAYOUT_EVENT } from './hooks/useDragOffset';
 import { DockEdge } from './settings/types';
 import { SearchEngineService } from './services/searchEngineService';
 import { logger } from './services/loggerService';
-import { tauriBridge } from './services/tauriBridge';
+import { nativeBridge } from './services/nativeBridge';
 import { frcService } from './services/frcService';
 import { HistoryService } from './services/historyService';
 import { BookmarkService } from './services/bookmarkService';
@@ -59,6 +54,14 @@ import { I18nProvider } from './i18n';
 import { FileCode, AppWindow, ShieldCheck, ShieldBan, EyeOff, X } from 'lucide-react';
 import { translate, normalizeLanguage } from './i18n';
 import { usePanelManager, panelSetter, PanelProvider } from './hooks/usePanel';
+import { lazyWindow } from './components/lazyWindow';
+
+// Windows that are not on screen at startup are loaded when first opened
+const TaskManagerModal = lazyWindow(() => import('./pages/TaskManagerModal').then((m) => m.TaskManagerModal));
+const SettingsModal = lazyWindow(() => import('./pages/SettingsModal').then((m) => m.SettingsModal));
+const AboutModal = lazyWindow(() => import('./pages/AboutModal').then((m) => m.AboutModal));
+const DevToolsDrawer = lazyWindow(() => import('./components/DevToolsDrawer').then((m) => m.DevToolsDrawer));
+const ViceRunOverlay = lazyWindow(() => import('./components/ViceRunOverlay').then((m) => m.ViceRunOverlay));
 
 const SETTINGS_KEY = 'freedom_browser_settings';
 
@@ -378,7 +381,7 @@ export default function App() {
     let isMounted = true;
     const verifyDiskFiles = async () => {
       if (downloads.length === 0) return;
-      const verified = await tauriBridge.verifyDownloads(downloads);
+      const verified = await nativeBridge.verifyDownloads(downloads);
       if (isMounted && verified.length !== downloads.length) {
         setDownloads(verified);
       }
@@ -392,30 +395,30 @@ export default function App() {
   // Query platform native default Downloads path on mount
   useEffect(() => {
     const initDefaultDir = async () => {
-      const nativeDir = await tauriBridge.getDefaultDownloadDir();
+      const nativeDir = await nativeBridge.getDefaultDownloadDir();
       if (nativeDir && (settings.downloadsLocation === '~/Downloads' || !settings.downloadsLocation)) {
         setSettings((prev) => ({ ...prev, downloadsLocation: nativeDir }));
-        tauriBridge.setDownloadDir(nativeDir);
+        nativeBridge.setDownloadDir(nativeDir);
       } else if (settings.downloadsLocation) {
-        tauriBridge.setDownloadDir(settings.downloadsLocation);
+        nativeBridge.setDownloadDir(settings.downloadsLocation);
       }
     };
     initDefaultDir();
     if (settings.language) {
-      tauriBridge.setLanguage(settings.language);
+      nativeBridge.setLanguage(settings.language);
     }
   }, []);
 
   // Synchronize dynamic settings changes with native backend
   useEffect(() => {
     if (settings.downloadsLocation) {
-      tauriBridge.setDownloadDir(settings.downloadsLocation);
+      nativeBridge.setDownloadDir(settings.downloadsLocation);
     }
   }, [settings.downloadsLocation]);
 
   useEffect(() => {
     if (settings.language) {
-      tauriBridge.setLanguage(settings.language);
+      nativeBridge.setLanguage(settings.language);
     }
   }, [settings.language]);
 
@@ -446,11 +449,11 @@ export default function App() {
 
     const runFRCExecutionCycle = async () => {
       try {
-        const metricsData = await tauriBridge.getSystemMetrics(tabs.length);
+        const metricsData = await nativeBridge.getSystemMetrics(tabs.length);
         if (!isMounted || !metricsData) return;
 
         // Fetch non-duplicated per-tab webview physical memory
-        const webviewsMem = await tauriBridge.getWebviewsMemory(tabs);
+        const webviewsMem = await nativeBridge.getWebviewsMemory(tabs);
 
         setFrcStats(metricsData.stats);
         frcService.updateLatestStats(metricsData.stats, metricsData.processes || []);
@@ -661,7 +664,7 @@ export default function App() {
   const handleCloseTab = useCallback(
     (id: string) => {
       // Destroy native WebKitGTK / WebView2 child webview if active
-      tauriBridge.closeNativeTab(id);
+      nativeBridge.closeNativeTab(id);
       frcService.removeSerializedTabSession(id);
 
       // Handle Split View tab closing safely
@@ -737,14 +740,14 @@ export default function App() {
     setShowCloseConfirmModal(false);
     SessionRestoreService.saveSession(tabs, activeTabId, tabGroupsRef.current);
     if (clearDataOnExit) clearLocalBrowsingData();
-    tauriBridge.forceClose();
+    nativeBridge.forceClose();
   }, [tabs, activeTabId, clearDataOnExit]);
 
   const closeDiscardingTabs = useCallback(() => {
     setShowCloseConfirmModal(false);
     SessionRestoreService.clearSavedSession();
     if (clearDataOnExit) clearLocalBrowsingData();
-    tauriBridge.forceClose();
+    nativeBridge.forceClose();
   }, [clearDataOnExit]);
 
   const handleAttemptClose = useCallback(() => {
@@ -799,7 +802,7 @@ export default function App() {
 
   // Listen for native fullscreen state changes from Electron / HTML5 fullscreen API
   useEffect(() => {
-    tauriBridge.isFullScreen().then(setIsFullScreen);
+    nativeBridge.isFullScreen().then(setIsFullScreen);
 
     if ((window as any).electronAPI?.on) {
       const unsubFs = (window as any).electronAPI.on('window-fullscreen-change', (fs: boolean) => {
@@ -905,21 +908,21 @@ export default function App() {
     if (!activeTab) return;
     const next = ZoomService.zoomIn(activeTab.zoomLevel, activeTab.url);
     setTabs((prev) => prev.map((t) => (t.id === activeTab.id ? { ...t, zoomLevel: next } : t)));
-    tauriBridge.setWebviewZoom(activeTab.id, next / 100);
+    nativeBridge.setWebviewZoom(activeTab.id, next / 100);
   }, [activeTab]);
 
   const handleZoomOut = useCallback(() => {
     if (!activeTab) return;
     const next = ZoomService.zoomOut(activeTab.zoomLevel, activeTab.url);
     setTabs((prev) => prev.map((t) => (t.id === activeTab.id ? { ...t, zoomLevel: next } : t)));
-    tauriBridge.setWebviewZoom(activeTab.id, next / 100);
+    nativeBridge.setWebviewZoom(activeTab.id, next / 100);
   }, [activeTab]);
 
   const handleResetZoom = useCallback(() => {
     if (!activeTab) return;
     ZoomService.resetZoom(activeTab.url);
     setTabs((prev) => prev.map((t) => (t.id === activeTab.id ? { ...t, zoomLevel: 100 } : t)));
-    tauriBridge.setWebviewZoom(activeTab.id, 1.0);
+    nativeBridge.setWebviewZoom(activeTab.id, 1.0);
   }, [activeTab]);
 
   const handleFind = useCallback(
@@ -927,18 +930,18 @@ export default function App() {
       if (!activeTab) return;
       setFindState((prev) => ({ ...prev, text }));
       if (!text.trim()) {
-        tauriBridge.stopFindInPage(activeTab.id, 'clearSelection');
+        nativeBridge.stopFindInPage(activeTab.id, 'clearSelection');
         setFindState((prev) => ({ ...prev, activeMatchOrdinal: 0, numberOfMatches: 0 }));
         return;
       }
-      tauriBridge.findInPage(activeTab.id, text, { forward, findNext });
+      nativeBridge.findInPage(activeTab.id, text, { forward, findNext });
     },
     [activeTab]
   );
 
   const handleCloseFind = useCallback(() => {
     if (activeTab) {
-      tauriBridge.stopFindInPage(activeTab.id, 'clearSelection');
+      nativeBridge.stopFindInPage(activeTab.id, 'clearSelection');
     }
     setFindState({
       isOpen: false,
@@ -973,12 +976,10 @@ export default function App() {
       const isNewTab = url === 'freedom://newtab';
 
       if (url === 'freedom://settings') {
-        tauriBridge.hideNativeWebviews();
         setIsSettingsOpen(true);
         return;
       }
       if (url === 'freedom://taskmanager') {
-        tauriBridge.hideNativeWebviews();
         setIsTaskManagerOpen(true);
         return;
       }
@@ -987,7 +988,6 @@ export default function App() {
         return;
       }
       if (url === 'freedom://about') {
-        tauriBridge.hideNativeWebviews();
         setIsAboutOpen(true);
         return;
       }
@@ -1005,11 +1005,7 @@ export default function App() {
         return;
       }
 
-      if (isInternal) {
-        tauriBridge.hideNativeWebviews();
-      } else {
-        tauriBridge.navigateNative(destId, url);
-      }
+      if (!isInternal) nativeBridge.navigateNative(destId, url);
 
       setTabs((prev) =>
         prev.map((t) => {
@@ -1045,12 +1041,11 @@ export default function App() {
   const handleBack = useCallback(async () => {
     if (!activeTab) return;
     if (activeTab.url.startsWith('freedom://')) return;
-    const wentBack = await tauriBridge.goBackNative(activeTab.id);
+    const wentBack = await nativeBridge.goBackNative(activeTab.id);
     if (wentBack) return;
     // Webview has no earlier entry: return to the internal page (e.g. New Tab) the site was opened from
     const prevUrl = activeTab.history[activeTab.historyIndex - 1];
     if (!prevUrl || !prevUrl.startsWith('freedom://')) return;
-    tauriBridge.hideNativeWebviews();
     setTabs((prev) =>
       prev.map((t) =>
         t.id === activeTab.id
@@ -1074,14 +1069,14 @@ export default function App() {
   const handleForward = useCallback(() => {
     if (!activeTab) return;
     if (!activeTab.url.startsWith('freedom://')) {
-      tauriBridge.goForwardNative(activeTab.id);
+      nativeBridge.goForwardNative(activeTab.id);
     }
   }, [activeTab]);
 
   const handleReload = useCallback(() => {
     if (!activeTab) return;
     if (!activeTab.url.startsWith('freedom://')) {
-      tauriBridge.reloadNative(activeTab.id);
+      nativeBridge.reloadNative(activeTab.id);
     }
     setTabs((prev) =>
       prev.map((t) =>
@@ -1209,7 +1204,7 @@ export default function App() {
         // All tabs belong to this site: keep exactly 1 New Tab, never close the last tab
         const [keepTab, ...closeTabs] = matchingTabs;
         closeTabs.forEach((t) => {
-          tauriBridge.closeNativeTab(t.id);
+          nativeBridge.closeNativeTab(t.id);
           SessionService.recordClosedTab(t, Boolean(t.isPrivate));
         });
         setClosedTabsCount(SessionService.getRecentlyClosed().length);
@@ -1233,7 +1228,7 @@ export default function App() {
       }
 
       matchingTabs.forEach((t) => {
-        tauriBridge.closeNativeTab(t.id);
+        nativeBridge.closeNativeTab(t.id);
         SessionService.recordClosedTab(t, false);
       });
       setClosedTabsCount(SessionService.getRecentlyClosed().length);
@@ -1251,7 +1246,7 @@ export default function App() {
     (tabId: string) => {
       const toClose = tabs.filter((t) => t.id !== tabId);
       toClose.forEach((t) => {
-        tauriBridge.closeNativeTab(t.id);
+        nativeBridge.closeNativeTab(t.id);
         SessionService.recordClosedTab(t, false);
       });
       setClosedTabsCount(SessionService.getRecentlyClosed().length);
@@ -1272,7 +1267,7 @@ export default function App() {
       if (index === -1) return;
       const toClose = tabs.slice(index + 1);
       toClose.forEach((t) => {
-        tauriBridge.closeNativeTab(t.id);
+        nativeBridge.closeNativeTab(t.id);
         SessionService.recordClosedTab(t, false);
       });
       setClosedTabsCount(SessionService.getRecentlyClosed().length);
@@ -1292,7 +1287,7 @@ export default function App() {
       if (tabId === activeTabId) {
         handleReload();
       } else {
-        const wv = tauriBridge.getWebview(tabId);
+        const wv = nativeBridge.getWebview(tabId);
         if (wv && typeof wv.reload === 'function') {
           try {
             wv.reload();
@@ -1309,7 +1304,7 @@ export default function App() {
   useEffect(() => {
     return window.electronAPI?.on?.('webview-audio-state', ({ webContentsId, audible }: { webContentsId: number; audible: boolean }) => {
       const tab = tabsForAudioRef.current.find((t) => {
-        try { return tauriBridge.getWebview(t.id)?.getWebContentsId?.() === webContentsId; } catch { return false; }
+        try { return nativeBridge.getWebview(t.id)?.getWebContentsId?.() === webContentsId; } catch { return false; }
       });
       if (!tab || Boolean(tab.isAudioPlaying) === audible) return;
       setTabs((prev) => prev.map((t) => (t.id === tab.id ? { ...t, isAudioPlaying: audible } : t)));
@@ -1320,7 +1315,7 @@ export default function App() {
   useEffect(() => {
     return window.electronAPI?.on?.('webview-popups-blocked', ({ webContentsId, urls }: { webContentsId: number; urls: string[] }) => {
       const tab = tabsForAudioRef.current.find((t) => {
-        try { return tauriBridge.getWebview(t.id)?.getWebContentsId?.() === webContentsId; } catch { return false; }
+        try { return nativeBridge.getWebview(t.id)?.getWebContentsId?.() === webContentsId; } catch { return false; }
       });
       if (!tab) return;
       setTabs((prev) => prev.map((t) => (t.id === tab.id ? { ...t, blockedPopups: Array.isArray(urls) ? urls : [] } : t)));
@@ -1333,7 +1328,7 @@ export default function App() {
 
   const handlePictureInPicture = useCallback((tabId: string) => {
     try {
-      const id = tauriBridge.getWebview(tabId)?.getWebContentsId?.();
+      const id = nativeBridge.getWebview(tabId)?.getWebContentsId?.();
       if (id) window.electronAPI?.pictureInPicture?.(id);
     } catch {}
   }, []);
@@ -1418,7 +1413,7 @@ export default function App() {
       if (toClose.length === 0) return;
       const closing = new Set(toClose.map((t) => t.id));
       toClose.forEach((t) => {
-        tauriBridge.closeNativeTab(t.id);
+        nativeBridge.closeNativeTab(t.id);
         frcService.removeSerializedTabSession(t.id);
         SessionService.recordClosedTab(t, Boolean(t.isPrivate));
       });
@@ -1451,7 +1446,7 @@ export default function App() {
         logger.log('INFO', 'RENDERER', 'Tabs organized by site');
       } else if (mode === 'ram') {
         try {
-          const ramMap = await tauriBridge.getWebviewsMemory(tabs);
+          const ramMap = await nativeBridge.getWebviewsMemory(tabs);
           setTabs((prev) => TabSortService.sortByRam(prev, ramMap));
           logger.log('INFO', 'MEMORY', 'Tabs sorted by actual RAM usage');
         } catch (err) {
@@ -1762,7 +1757,7 @@ export default function App() {
       const target = tabs.find((t) => t.id === tabId);
       if (!target) return;
       if (!target.url.startsWith('freedom://')) {
-        tauriBridge.goBackNative(tabId);
+        nativeBridge.goBackNative(tabId);
       }
     },
     [tabs]
@@ -1773,7 +1768,7 @@ export default function App() {
       const target = tabs.find((t) => t.id === tabId);
       if (!target) return;
       if (!target.url.startsWith('freedom://')) {
-        tauriBridge.goForwardNative(tabId);
+        nativeBridge.goForwardNative(tabId);
       }
     },
     [tabs]
@@ -1784,7 +1779,7 @@ export default function App() {
       const target = tabs.find((t) => t.id === tabId);
       if (!target) return;
       if (!target.url.startsWith('freedom://')) {
-        tauriBridge.reloadNative(tabId);
+        nativeBridge.reloadNative(tabId);
       }
       setTabs((prev) =>
         prev.map((t) => (t.id === tabId ? { ...t, isLoading: true } : t))
@@ -1911,7 +1906,7 @@ export default function App() {
         );
       }
       if (!activeTab.url.startsWith('freedom://')) {
-        tauriBridge.setWebviewZoom(activeTab.id, (storedZoom || 100) / 100);
+        nativeBridge.setWebviewZoom(activeTab.id, (storedZoom || 100) / 100);
       }
     }
   }, [activeTab?.id, activeTab?.url]);
@@ -2048,7 +2043,7 @@ export default function App() {
             handleReload();
             break;
           case 'hard-reload':
-            if (activeTab) tauriBridge.reloadTab(activeTab.id, true);
+            if (activeTab) nativeBridge.reloadTab(activeTab.id, true);
             break;
         }
       });
@@ -2201,7 +2196,7 @@ export default function App() {
       // Ctrl+Shift+R: Hard reload
       if (isCtrlOrCmd && e.shiftKey && keyIs(e, 'r')) {
         e.preventDefault();
-        if (activeTab) tauriBridge.reloadTab(activeTab.id, true);
+        if (activeTab) nativeBridge.reloadTab(activeTab.id, true);
         return;
       }
 
@@ -2271,7 +2266,7 @@ export default function App() {
       // F11: Fullscreen toggle
       if (e.key === 'F11') {
         e.preventDefault();
-        tauriBridge.toggleFullScreen().then((fs) => setIsFullScreen(fs));
+        nativeBridge.toggleFullScreen().then((fs) => setIsFullScreen(fs));
         return;
       }
 
@@ -2282,7 +2277,7 @@ export default function App() {
           return;
         }
         if (isFullScreen) {
-          tauriBridge.setFullScreen(false).then(() => setIsFullScreen(false));
+          nativeBridge.setFullScreen(false).then(() => setIsFullScreen(false));
           return;
         }
         // Panels and menus close through the panel manager (src/hooks/usePanel.tsx)
@@ -2562,7 +2557,7 @@ export default function App() {
       onReload={handleReload}
       onStop={() => {
         if (activeTab) {
-          tauriBridge.stopLoading(activeTab.id);
+          nativeBridge.stopLoading(activeTab.id);
           setTabs((prev) =>
             prev.map((t) => (t.id === activeTab.id ? { ...t, isLoading: false } : t))
           );
@@ -2927,21 +2922,21 @@ export default function App() {
           onClose={() => setIsDownloadsOpen(false)}
           downloads={downloads}
           onCancelDownload={async (id) => {
-            await tauriBridge.cancelDownload(id);
+            await nativeBridge.cancelDownload(id);
             setDownloads((prev) =>
               prev.map((d) => (d.id === id ? { ...d, state: 'cancelled' } : d))
             );
           }}
           onClearHistory={() => setDownloads([])}
           onOpenFile={async (item) => {
-            const success = await tauriBridge.openDownloadFile(item.filepath);
+            const success = await nativeBridge.openDownloadFile(item.filepath);
             if (!success) {
               // File no longer on disk - prune from list
               setDownloads((prev) => prev.filter((d) => d.id !== item.id));
             }
           }}
           onShowInFolder={async (item) => {
-            await tauriBridge.showItemInFolder(item.filepath);
+            await nativeBridge.showItemInFolder(item.filepath);
           }}
           onOpenInBrowser={async (item) => {
             const viewUrl = await window.electronAPI?.docxViewUrl?.(item.filepath);
@@ -2953,7 +2948,7 @@ export default function App() {
             }
           }}
           onOpenFolder={async () => {
-            await tauriBridge.openDownloadFolder(settings.downloadsLocation);
+            await nativeBridge.openDownloadFolder(settings.downloadsLocation);
           }}
           onRemoveItem={handleRemoveDownloadItem}
         />

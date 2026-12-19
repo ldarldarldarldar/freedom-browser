@@ -13,7 +13,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { BrowserTab } from '../browser/types';
-import { tauriBridge } from '../services/tauriBridge';
+import { nativeBridge } from '../services/nativeBridge';
 
 interface DevToolsDrawerProps {
   isOpen: boolean;
@@ -102,7 +102,7 @@ export const DevToolsDrawer: React.FC<DevToolsDrawerProps> = ({
     try {
       // Runs in the page of the active tab. The browser UI itself has no eval: its CSP forbids it,
       // and code pasted here must not reach the privileged API.
-      const webview = activeTab ? tauriBridge.getWebview(activeTab.id) : null;
+      const webview = activeTab ? nativeBridge.getWebview(activeTab.id) : null;
       if (!webview) throw new Error('Open a web page in this tab to use the console');
       const result = await webview.executeJavaScript(input);
       newLogs.push({
@@ -122,7 +122,7 @@ export const DevToolsDrawer: React.FC<DevToolsDrawerProps> = ({
   };
 
   const handleOpenNativeInspector = async () => {
-    const success = await tauriBridge.openNativeDevTools();
+    const success = await nativeBridge.openNativeDevTools();
     if (!success) {
       setConsoleLogs((prev) => [
         ...prev,

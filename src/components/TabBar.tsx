@@ -23,7 +23,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { BrowserTab } from '../browser/types';
-import { tauriBridge } from '../services/tauriBridge';
+import { nativeBridge } from '../services/nativeBridge';
 import { WindowControls } from './WindowControls';
 import { TabSortService, TabSortMode } from '../services/tabSortService';
 import { SplitViewState } from '../services/splitViewService';
@@ -326,7 +326,7 @@ export const TabBar: React.FC<TabBarProps> = ({
           (e.target as HTMLElement).id === 'browser-tab-bar' ||
           (e.target as HTMLElement).id === 'tab-bar-empty-area'
         ) {
-          tauriBridge.maximizeWindow();
+          nativeBridge.maximizeWindow();
         }
       }}
     >

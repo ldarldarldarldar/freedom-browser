@@ -38,7 +38,7 @@ import { BrowserTab } from '../browser/types';
 import { SearchEngineId } from '../settings/types';
 import { SearchEngineService } from '../services/searchEngineService';
 import { SEARCH_ENGINES } from '../settings/defaults';
-import { tauriBridge } from '../services/tauriBridge';
+import { nativeBridge } from '../services/nativeBridge';
 import { TabSortMode } from '../services/tabSortService';
 import { useTranslation } from '../i18n';
 import { usePanel } from '../hooks/usePanel';
@@ -174,7 +174,7 @@ export const Navigation: React.FC<NavigationProps> = ({
   const currentTabWebContentsId = (anyPage = false) => {
     if (!currentTab || (!anyPage && !/^https?:/.test(currentTab.url))) return undefined;
     try {
-      return tauriBridge.getWebview(currentTab.id)?.getWebContentsId?.();
+      return nativeBridge.getWebview(currentTab.id)?.getWebContentsId?.();
     } catch {
       return undefined;
     }
@@ -248,7 +248,7 @@ export const Navigation: React.FC<NavigationProps> = ({
       }`}
       onDoubleClick={(e) => {
         if (e.target === e.currentTarget || (e.target as HTMLElement).id === 'browser-nav-toolbar') {
-          tauriBridge.maximizeWindow();
+          nativeBridge.maximizeWindow();
         }
       }}
     >

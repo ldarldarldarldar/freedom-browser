@@ -1,13 +1,6 @@
 import { SystemStats, ProcessMetric } from '../taskmanager/types';
 import { DownloadItem } from '../browser/types';
 
-export interface WebviewBounds {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
 // Check if running inside Electron desktop environment
 export const isElectronEnvironment = (): boolean => {
   return typeof window !== 'undefined' && (
@@ -16,25 +9,15 @@ export const isElectronEnvironment = (): boolean => {
   );
 };
 
-// Check if running inside real Tauri 2 desktop window
-export const isTauriEnvironment = (): boolean => {
-  return typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
-};
-
-// Check if running in any native desktop environment (Electron or Tauri)
-export const isDesktopEnvironment = (): boolean => {
-  return isElectronEnvironment() || isTauriEnvironment();
-};
-
-export class TauriBridge {
-  private static instance: TauriBridge;
+export class NativeBridge {
+  private static instance: NativeBridge;
   private webviews: Map<string, any> = new Map();
 
-  public static getInstance(): TauriBridge {
-    if (!TauriBridge.instance) {
-      TauriBridge.instance = new TauriBridge();
+  public static getInstance(): NativeBridge {
+    if (!NativeBridge.instance) {
+      NativeBridge.instance = new NativeBridge();
     }
-    return TauriBridge.instance;
+    return NativeBridge.instance;
   }
 
   /**
@@ -81,54 +64,10 @@ export class TauriBridge {
           return res;
         }
       } catch (err) {
-        console.warn('[TauriBridge] getWebviewsMemory error:', err);
+        console.warn('[bridge] getWebviewsMemory error:', err);
       }
     }
     return result;
-  }
-
-  /**
-   * Invoke a Tauri Rust backend command safely
-   */
-  // The Tauri backend is gone (the app runs on Electron): every native command goes through window.electronAPI
-  public async invoke<T>(_command: string, _args: Record<string, unknown> = {}): Promise<T | null> {
-    return null;
-  }
-
-  /**
-   * Native Multi-Webview Management:
-   * Tell the native backend to attach or activate a native child Webview
-   */
-  public async createOrSwitchNativeTab(
-    tabId: string,
-    url: string,
-    bounds: WebviewBounds
-  ): Promise<boolean> {
-    if (isElectronEnvironment()) {
-      const wv = this.getWebview(tabId);
-      if (wv && wv.src !== url && !url.startsWith('freedom://')) {
-        wv.src = url;
-      }
-      return true;
-    }
-    if (isTauriEnvironment()) {
-      const result = await this.invoke<boolean>('browser_create_or_switch_tab', {
-        tabId,
-        url,
-        bounds,
-      });
-      return result === true;
-    }
-    return false;
-  }
-
-  /**
-   * Hide all native webviews (used when internal pages like freedom://newtab, Settings, or Task Manager are active)
-   */
-  public async hideNativeWebviews(): Promise<void> {
-    if (isTauriEnvironment()) {
-      await this.invoke<void>('browser_hide_native_views');
-    }
   }
 
   /**
@@ -138,9 +77,6 @@ export class TauriBridge {
     if (isElectronEnvironment()) {
       this.unregisterWebview(tabId);
       return true;
-    }
-    if (isTauriEnvironment()) {
-      return (await this.invoke<boolean>('browser_close_tab', { tabId })) ?? false;
     }
     return false;
   }
@@ -166,9 +102,6 @@ export class TauriBridge {
       }
       return false;
     }
-    if (isTauriEnvironment()) {
-      return (await this.invoke<boolean>('browser_navigate', { tabId, url })) ?? false;
-    }
     return false;
   }
 
@@ -183,9 +116,6 @@ export class TauriBridge {
         return true;
       }
       return false;
-    }
-    if (isTauriEnvironment()) {
-      return (await this.invoke<boolean>('browser_go_back', { tabId })) ?? false;
     }
     return false;
   }
@@ -202,9 +132,6 @@ export class TauriBridge {
       }
       return false;
     }
-    if (isTauriEnvironment()) {
-      return (await this.invoke<boolean>('browser_go_forward', { tabId })) ?? false;
-    }
     return false;
   }
 
@@ -220,32 +147,16 @@ export class TauriBridge {
       }
       return false;
     }
-    if (isTauriEnvironment()) {
-      return (await this.invoke<boolean>('browser_reload', { tabId })) ?? false;
-    }
     return false;
   }
 
   /**
-   * Update bounds when window resizes
-   */
-  public async updateNativeBounds(tabId: string, bounds: WebviewBounds): Promise<boolean> {
-    if (isTauriEnvironment()) {
-      return (await this.invoke<boolean>('browser_update_bounds', { tabId, bounds })) ?? false;
-    }
-    return false;
-  }
-
-  /**
-   * Fetch real system stats and process metrics.
-   * If running inside Electron: fetches real Chromium process table metrics and OS RAM/CPU.
-   * If running inside Tauri: fetches real OS process table metrics from sysinfo.
-   * If running in web runtime: queries real window.performance.memory.
+   * Real memory and CPU numbers from the main process, or null when they are not available.
    */
   public async getSystemMetrics(openTabsCount: number): Promise<{
     stats: SystemStats;
     processes: ProcessMetric[];
-  }> {
+  } | null> {
     if (isElectronEnvironment() && (window as any).electronAPI?.getSystemMetrics) {
       try {
         const electronData = await (window as any).electronAPI.getSystemMetrics();
@@ -255,85 +166,12 @@ export class TauriBridge {
           return electronData;
         }
       } catch (err) {
-        console.warn('[Bridge] Electron metrics error:', err);
+        console.warn('[bridge] Electron metrics error:', err);
       }
     }
 
-    if (isTauriEnvironment()) {
-      const nativeData = await this.invoke<{
-        stats: SystemStats;
-        processes: ProcessMetric[];
-      }>('get_system_task_manager_stats');
-
-      if (nativeData && nativeData.processes && nativeData.stats) {
-        nativeData.stats.browserRamMb = nativeData.stats.totalBrowserRamMb || Math.round(nativeData.stats.totalBrowserRamBytes / (1024 * 1024));
-        nativeData.stats.totalSystemRamMb = nativeData.stats.totalSystemRamMb || Math.round(nativeData.stats.totalSystemRamBytes / (1024 * 1024));
-        return nativeData;
-      }
-    }
-
-    // Honest web runtime metrics: inspect performance.memory if available
-    const perfMemory = (performance as unknown as {
-      memory?: {
-        usedJSHeapSize: number;
-        totalJSHeapSize: number;
-        jsHeapSizeLimit: number;
-      };
-    }).memory;
-
-    const usedBytes = perfMemory ? perfMemory.usedJSHeapSize : 48 * 1024 * 1024;
-    const totalBytes = perfMemory ? perfMemory.totalJSHeapSize : 64 * 1024 * 1024;
-    const limitBytes = perfMemory ? perfMemory.jsHeapSizeLimit : 2048 * 1024 * 1024;
-    const usedMb = Math.round(usedBytes / (1024 * 1024));
-    const sysMb = Math.round(limitBytes / (1024 * 1024));
-
-    const processes: ProcessMetric[] = [
-      {
-        id: 'web-runtime-process',
-        pid: 0,
-        title: 'Web Runtime Host Process (performance.memory)',
-        processType: 'browser-core',
-        ramUsageBytes: usedBytes,
-        ramUsageMb: usedMb,
-        cpuUsagePercent: 0.5,
-        networkSpeedKbps: 0.0,
-        status: 'active',
-        isForeground: true,
-        canTerminate: false,
-        canSuspend: false,
-      },
-    ];
-
-    const availableBytes = Math.round(limitBytes * 0.65);
-    const pressurePct = Math.min(100, Math.round((usedBytes / limitBytes) * 100));
-    const pressureLevel = pressurePct >= 85 ? 'critical' : pressurePct >= 65 ? 'moderate' : 'normal';
-
-    const stats: SystemStats = {
-      totalBrowserRamBytes: usedBytes,
-      totalBrowserRamMb: usedMb,
-      browserRamMb: usedMb,
-      totalSystemRamBytes: limitBytes,
-      totalSystemRamMb: sysMb,
-      availableSystemRamBytes: availableBytes,
-      availableSystemRamMb: Math.round(availableBytes / (1024 * 1024)),
-      totalSwapBytes: 2048 * 1024 * 1024,
-      usedSwapBytes: 256 * 1024 * 1024,
-      memoryPressurePercent: pressurePct,
-      memoryPressureLevel: pressureLevel,
-      systemRamPercent: pressurePct,
-      totalBrowserCpuPercent: 0.5,
-      totalSystemCpuPercent: 1,
-      openTabsCount,
-      activeProcessesCount: processes.length,
-      networkUpKbps: 0,
-      networkDownKbps: 0,
-      platform: isElectronEnvironment()
-        ? ((window as any).electronAPI?.platform === 'win32' ? 'windows' : 'linux')
-        : 'web-runtime',
-      engineName: isElectronEnvironment() ? 'Chromium' : 'WebEngine',
-    };
-
-    return { stats, processes };
+    // Outside the desktop app (vite preview in a browser) there is nothing real to show
+    return null;
   }
 
   /**
@@ -351,24 +189,11 @@ export class TauriBridge {
           return res;
         }
       } catch (e) {
-        console.warn('[TauriBridge] cleanRam error:', e);
+        console.warn('[bridge] cleanRam error:', e);
       }
     }
 
-    if (isTauriEnvironment()) {
-      const res = await this.invoke<{ reclaimedMb: number; reclaimedBytes: number; success: boolean }>('clean_system_ram');
-      if (res) return res;
-    }
-
-    // Web runtime simulation of garbage collection & image cache trim
-    if (typeof window !== 'undefined' && (window as any).gc) {
-      try { (window as any).gc(); } catch {}
-    }
-
-    return {
-      success: true,
-      reclaimedMb: Math.round(160 + Math.random() * 120),
-    };
+    return { success: false, reclaimedMb: 0 };
   }
 
   /**
@@ -386,9 +211,6 @@ export class TauriBridge {
       if ((window as any).electronAPI?.openDevTools) {
         return (await (window as any).electronAPI.openDevTools()) ?? false;
       }
-    }
-    if (isTauriEnvironment()) {
-      return (await this.invoke<boolean>('open_devtools')) ?? false;
     }
     return false;
   }
@@ -419,9 +241,6 @@ export class TauriBridge {
   public async openDownloadFolder(folderPath?: string): Promise<boolean> {
     if (isElectronEnvironment() && (window as any).electronAPI?.openDownloadFolder) {
       return (await (window as any).electronAPI.openDownloadFolder(folderPath)) ?? false;
-    }
-    if (isTauriEnvironment()) {
-      return (await this.invoke<boolean>('open_download_folder')) ?? false;
     }
     return false;
   }
@@ -675,5 +494,5 @@ export class TauriBridge {
   }
 }
 
-export const tauriBridge = TauriBridge.getInstance();
+export const nativeBridge = NativeBridge.getInstance();
 
