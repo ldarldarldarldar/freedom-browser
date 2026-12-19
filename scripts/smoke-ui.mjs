@@ -144,6 +144,8 @@ class Page {
   }
 }
 
+// ERR_ABORTED: the tab was sent elsewhere before its page had loaded. Electron logs it, nothing is wrong.
+const INTERRUPTED_LOAD = /GUEST_VIEW_MANAGER_CALL': Error: (ERR_ABORTED )?\s*\(-3\) loading /;
 let passed = 0;
 const failures = [];
 let ui = null;
@@ -151,7 +153,7 @@ async function step(name, run, { expectedErrors } = {}) {
   const before = ui?.errors.length || 0;
   try {
     const note = await run();
-    const errors = ui ? ui.errors.slice(before).filter((e) => !expectedErrors?.test(e)) : [];
+    const errors = ui ? ui.errors.slice(before).filter((e) => !INTERRUPTED_LOAD.test(e) && !expectedErrors?.test(e)) : [];
     if (errors.length) throw new Error(`errors in the UI:\n    ${errors.join('\n    ')}`);
     passed++;
     console.log(`  ok   ${name}${note ? ` (${note})` : ''}`);
@@ -372,7 +374,8 @@ async function main() {
     const seen = ui.eval(`new Promise((resolve, reject) => { const off = window.electronAPI.on('download-completed', (d) => { off(); resolve([d.state, d.isPrivate]); }); setTimeout(() => reject(new Error('no download')), 12000); })`);
     await page.realClick('#file');
     equal(await seen, ['completed', true], 'download');
-    if (isLinux) equal(fs.readdirSync(downloads).length, 2, 'saved files');
+    // Chromium keeps a temporary .org.chromium.* file here for a moment; anything that stays is a failure
+    if (isLinux) await until('exactly the two saved files', () => fs.readdirSync(downloads).sort().join('|') === 'hello (1).txt|hello.txt');
     await ui.eval('window.electronAPI.setDownloadSpeedLimit(0)');
   });
   await step('closing a tab removes it', async () => {
