@@ -194,7 +194,8 @@ async function open(url) {
     input.dispatchEvent(new Event('input', { bubbles: true })); setTimeout(() => input.form.requestSubmit(), 50); })()`);
 }
 async function quit() {
-  await ui.eval('setTimeout(() => window.electronAPI.forceCloseApp(), 0) && 0');
+  // The browser may be gone before it answers this call, so only its exit and exit status count
+  ui.eval('setTimeout(() => window.electronAPI.forceCloseApp(), 0) && 0').catch(() => {});
   await until('the browser to exit', () => browserExit, 20000);
   equal(browserExit, { code: 0, signal: null }, 'exit status');
 }
