@@ -23,13 +23,14 @@ export interface SavedBrowserSession {
 }
 
 const SAVED_SESSION_KEY = 'freedom_saved_session_v1';
+const PINNED_TABS_KEY = 'freedom_pinned_tabs_v1';
 
 export class SessionRestoreService {
   /**
-   * Check if there are active tabs worth preserving (non-empty tabs or >1 tabs)
+   * Check if there are active tabs worth preserving (non-empty tabs or >1 tabs). Pinned tabs are kept anyway.
    */
   public static hasRestorableTabs(tabs: BrowserTab[]): boolean {
-    tabs = (tabs || []).filter((t) => !t.isPrivate);
+    tabs = (tabs || []).filter((t) => !t.isPrivate && !t.isPinned);
     if (tabs.length === 0) return false;
     // If more than 1 tab, always restorable
     if (tabs.length > 1) return true;
@@ -87,6 +88,41 @@ export class SessionRestoreService {
       console.warn('Failed to retrieve saved browser session:', err);
     }
     return null;
+  }
+
+  /** Pinned tabs come back on every start, whatever closing does with the rest: kept up to date while the browser runs */
+  public static pinnedSnapshot(tabs: BrowserTab[]): string {
+    const pinned: SavedTabSession[] = tabs.filter((t) => t.isPinned && !t.isPrivate).map((t) => ({
+      id: t.id,
+      title: t.title,
+      url: t.url,
+      displayUrl: t.displayUrl || t.url,
+      favicon: t.favicon,
+      zoomLevel: t.zoomLevel || 100,
+      // Only the page itself: where it was before is browsing history
+      history: [t.url],
+      historyIndex: 0,
+      isPinned: true,
+    }));
+    return JSON.stringify(pinned);
+  }
+
+  public static savePinnedTabs(snapshot: string): void {
+    try {
+      if (snapshot === '[]') localStorage.removeItem(PINNED_TABS_KEY);
+      else localStorage.setItem(PINNED_TABS_KEY, snapshot);
+    } catch (err) {
+      console.warn('Failed to save pinned tabs:', err);
+    }
+  }
+
+  public static getPinnedTabs(): SavedTabSession[] {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(PINNED_TABS_KEY) || '[]');
+      return Array.isArray(parsed) ? parsed.filter((t) => t && typeof t.id === 'string' && typeof t.url === 'string') : [];
+    } catch {
+      return [];
+    }
   }
 
   /**

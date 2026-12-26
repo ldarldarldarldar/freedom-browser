@@ -22,6 +22,9 @@ import {
   FolderMinus,
   Ungroup,
   ChevronRight,
+  Pin,
+  PinOff,
+  BookmarkPlus,
 } from 'lucide-react';
 import { BrowserTab } from '../browser/types';
 import { nativeBridge } from '../services/nativeBridge';
@@ -75,6 +78,9 @@ interface TabBarProps {
   onToggleGroupCollapsed?: (groupId: string) => void;
   onCloseGroup?: (groupId: string) => void;
   onNewTabInGroup?: (groupId: string) => void;
+  /** Saves the group's pages as a folder on the bookmarks bar */
+  onSaveGroup?: (groupId: string) => void;
+  onPinTabs?: (tabIds: string[], pinned: boolean) => void;
   onMoveTab?: (tabId: string, targetId: string, side: DropSide) => void;
   onMoveTabToGroup?: (tabId: string, groupId: string) => void;
   onMoveTabToEnd?: (tabId: string) => void;
@@ -145,6 +151,8 @@ export const TabBar: React.FC<TabBarProps> = ({
   onToggleGroupCollapsed,
   onCloseGroup,
   onNewTabInGroup,
+  onSaveGroup,
+  onPinTabs,
   onMoveTab,
   onMoveTabToGroup,
   onMoveTabToEnd,
@@ -284,7 +292,7 @@ export const TabBar: React.FC<TabBarProps> = ({
   const domainTabs = useMemo(() => {
     if (!contextDomain) return [];
     return tabs.filter(
-      (t) => TabSortService.extractHostname(t.url).toLowerCase() === contextDomain.toLowerCase()
+      (t) => !t.isPinned && TabSortService.extractHostname(t.url).toLowerCase() === contextDomain.toLowerCase()
     );
   }, [tabs, contextDomain]);
 
@@ -379,8 +387,10 @@ export const TabBar: React.FC<TabBarProps> = ({
               </span>
             </div>
           ) : null;
+          const afterPinned = index > 0 && Boolean(tabs[index - 1].isPinned) && !tab.isPinned;
+          const pinnedEdge = afterPinned ? <div className="w-[1px] h-4 mx-1 bg-white/15 shrink-0 self-center rounded-full pointer-events-none" /> : null;
           if (group?.collapsed) {
-            return <React.Fragment key={tab.id}>{groupHeader}</React.Fragment>;
+            return <React.Fragment key={tab.id}>{pinnedEdge}{groupHeader}</React.Fragment>;
           }
           const isSelected = selectedIds.length > 1 && selectedIds.includes(tab.id);
           const dropHere = dropTarget && 'id' in dropTarget && dropTarget.id === tab.id ? dropTarget.side : null;
@@ -391,13 +401,14 @@ export const TabBar: React.FC<TabBarProps> = ({
           const isActive = tab.id === activeTabId;
           const domain = TabSortService.extractHostname(tab.url);
           const prevDomain = index > 0 ? TabSortService.extractHostname(tabs[index - 1].url) : null;
-          const isDomainBoundary = index > 0 && prevDomain !== domain && !tab.groupId && !tabs[index - 1].groupId;
+          const isDomainBoundary = index > 0 && prevDomain !== domain && !tabs[index - 1].isPinned && !tab.groupId && !tabs[index - 1].groupId;
           const domainColor = TabSortService.getDomainColor(domain);
           const isNewTab = tab.url === 'freedom://newtab';
           const displayTitle = isNewTab ? t('tab.newTab') : (tab.title || (tab.url.startsWith('freedom://') ? 'Freedom Tab' : tab.url));
 
           return (
             <React.Fragment key={tab.id}>
+              {pinnedEdge}
               {groupHeader}
               {/* Vertical Separator between distinct domain groups */}
               {isDomainBoundary && (
@@ -410,6 +421,7 @@ export const TabBar: React.FC<TabBarProps> = ({
               <div
                 id={`tab-${tab.id}`}
                 data-group-id={tab.groupId}
+                data-pinned={tab.isPinned || undefined}
                 draggable
                 onDragStart={(e) => {
                   e.dataTransfer.setData(TAB_DRAG_TYPE, tab.id);
@@ -448,7 +460,7 @@ export const TabBar: React.FC<TabBarProps> = ({
                 }}
                 title={`${tab.isPrivate ? `[${t('incognito.badge')}] ` : ''}${displayTitle} (${tab.url})${tab.isSuspended ? ' - Suspended to save RAM' : ''}${isInSplit ? ` [Split: Pane ${splitPaneIndex + 1}]` : ''}`}
                 // The clickable area fills the strip's height: throw the pointer at the top edge of the screen and click
-                className="group relative flex items-center h-full min-w-[110px] max-w-[210px] flex-1 cursor-pointer app-no-drag select-none"
+                className={`group relative flex items-center h-full cursor-pointer app-no-drag select-none ${tab.isPinned ? 'w-9 shrink-0' : 'min-w-[110px] max-w-[210px] flex-1'}`}
               >
                 {dropHere && (
                   <div
@@ -458,7 +470,7 @@ export const TabBar: React.FC<TabBarProps> = ({
                 <div
                   data-tab-active={isActive || undefined}
                   style={groupColor ? { boxShadow: `inset 0 -2px 0 ${groupColor}` } : undefined}
-                  className={`relative flex items-center w-full h-7 px-2.5 rounded-[var(--fb-radius-md)] text-xs transition-colors duration-150 overflow-hidden ${isSelected ? 'ring-1 ring-emerald-400/60 bg-white/[0.06] ' : ''}${tab.isPrivate ? 'outline outline-1 outline-dashed outline-[var(--fb-border-strong)] -outline-offset-1 ' : ''}${
+                  className={`relative flex items-center w-full h-7 ${tab.isPinned ? 'justify-center' : 'px-2.5'} rounded-[var(--fb-radius-md)] text-xs transition-colors duration-150 overflow-hidden ${isSelected ? 'ring-1 ring-emerald-400/60 bg-white/[0.06] ' : ''}${tab.isPrivate ? 'outline outline-1 outline-dashed outline-[var(--fb-border-strong)] -outline-offset-1 ' : ''}${
                     isActive
                       ? 'bg-[var(--fb-surface-hover)] text-[var(--fb-text)] border border-[var(--fb-border)] font-medium'
                       : 'bg-transparent text-neutral-400 group-hover:text-neutral-200 group-hover:bg-white/[0.05] border border-transparent'
@@ -471,7 +483,7 @@ export const TabBar: React.FC<TabBarProps> = ({
 
 
                 {/* Favicon Container with FRC Status Dot */}
-                <div className="relative mr-2 shrink-0 flex items-center justify-center w-4 h-4">
+                <div className={`relative shrink-0 flex items-center justify-center w-4 h-4 ${tab.isPinned ? '' : 'mr-2'}`}>
                   {tab.isPrivate && !tab.isLoading ? (
                     <VenetianMask className="w-3.5 h-3.5 text-[var(--fb-text)]" aria-label={t('incognito.badge')} />
                   ) : tab.isLoading ? (
@@ -519,6 +531,13 @@ export const TabBar: React.FC<TabBarProps> = ({
                   ) : null}
                 </div>
 
+                {/* A pinned tab is only its icon: no title and no close button; sound shows in the corner */}
+                {tab.isPinned && (tab.isAudioPlaying || tab.isMuted) && (
+                  <span className={`absolute top-0.5 right-0.5 pointer-events-none ${tab.isMuted ? 'text-neutral-500' : 'text-emerald-400'}`}>
+                    {tab.isMuted ? <VolumeX className="w-2.5 h-2.5" /> : <Volume2 className="w-2.5 h-2.5" />}
+                  </span>
+                )}
+                {!tab.isPinned && <>
                 {/* Title */}
                 <span
                   className={`truncate flex-1 font-normal tracking-tight text-xs ${
@@ -565,6 +584,7 @@ export const TabBar: React.FC<TabBarProps> = ({
                 >
                   <X className="w-3 h-3" />
                 </button>
+                </>}
                 </div>
               </div>
             </React.Fragment>
@@ -827,6 +847,29 @@ export const TabBar: React.FC<TabBarProps> = ({
                 >
                   <Columns2 className="w-3.5 h-3.5" />
                   <span>{t('tabMenu.openInSplit')}</span>
+                </button>
+              )}
+
+              {onPinTabs && (
+                <button
+                  type="button"
+                  id="tab-menu-pin"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const { targets, tab } = contextMenu;
+                    setContextMenu(null);
+                    setSelectedIds([]);
+                    onPinTabs(targets, !tab.isPinned);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-white/[0.08] flex items-center gap-2 text-neutral-300 hover:text-white app-no-drag cursor-pointer transition-colors"
+                >
+                  {contextMenu.tab.isPinned ? <PinOff className="w-3.5 h-3.5 text-neutral-400" /> : <Pin className="w-3.5 h-3.5 text-neutral-400" />}
+                  <span>
+                    {contextMenu.targets.length > 1
+                      ? t(contextMenu.tab.isPinned ? 'tabMenu.unpinMany' : 'tabMenu.pinMany', { count: contextMenu.targets.length })
+                      : t(contextMenu.tab.isPinned ? 'tabMenu.unpin' : 'tabMenu.pin')}
+                  </span>
                 </button>
               )}
 
@@ -1120,6 +1163,20 @@ export const TabBar: React.FC<TabBarProps> = ({
               >
                 <Plus className="w-3.5 h-3.5 text-neutral-400" />
                 <span>{t('group.newTab')}</span>
+              </button>
+            )}
+            {onSaveGroup && (
+              <button
+                type="button"
+                id="group-menu-save"
+                onClick={() => {
+                  setGroupMenuOpen(false);
+                  onSaveGroup(group.id);
+                }}
+                className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-white/[0.08] flex items-center gap-2 text-neutral-300 hover:text-white app-no-drag cursor-pointer transition-colors"
+              >
+                <BookmarkPlus className="w-3.5 h-3.5 text-neutral-400" />
+                <span>{t('group.save')}</span>
               </button>
             )}
             {onUngroup && (

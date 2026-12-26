@@ -41,6 +41,8 @@ import {
   moveTab,
   moveTabToGroupStart,
   moveTabToEnd,
+  setPinned,
+  sortUnpinned,
   moveGroup,
   insertIntoGroup,
   groupRange,
@@ -48,6 +50,7 @@ import {
 import { FaviconService } from './services/faviconService';
 import { SplitViewService, SplitViewState, SplitLayoutType } from './services/splitViewService';
 import { SessionRestoreService } from './services/sessionRestoreService';
+import { startupTabs } from './services/startupTabs';
 import { DOWNLOADS_KEY, clearLocalBrowsingData, clearAllBrowsingData } from './services/browsingDataService';
 import { NEW_TAB_URL, newTabUrl, homepageUrl, startupUrl, alwaysKeepsTabs, closeAction } from './settings/startup';
 import { CloseConfirmationModal } from './components/CloseConfirmationModal';
@@ -113,149 +116,20 @@ export default function App() {
   // Set while rendering: every address field below resolves what is typed with these engines
   SearchEngineService.configure(settings.searchEngines, normalizeLanguage(settings.language));
 
-  // Tabs State: initialized from CLI URL argument, or restored from previous session, or fresh New Tab
-  const [tabs, setTabs] = useState<BrowserTab[]>(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const openUrl = params.get('openUrl');
-      const tabCount = parseInt(params.get('tabCount') || '1', 10);
-
-      // 1. Direct file/URL opening via CLI / Open With has highest priority
-      if (openUrl) {
-        return [
-          {
-            id: 'tab-1',
-            title: SearchEngineService.extractDomain(openUrl),
-            url: openUrl,
-            displayUrl: SearchEngineService.formatDisplayUrl(openUrl),
-            isLoading: false,
-            canGoBack: false,
-            canGoForward: false,
-            isSuspended: false,
-            lastActive: Date.now(),
-            isCrashed: false,
-            history: [openUrl],
-            historyIndex: 0,
-            zoomLevel: ZoomService.getZoomForUrl(openUrl),
-            security: openUrl.startsWith('https://') || openUrl.startsWith('file://') ? 'secure' : 'insecure',
-          },
-        ];
-      }
-
-      // 2. Restore saved session from previous exit if available
-      const savedSession = SessionRestoreService.getSavedSession();
-      if (savedSession && Array.isArray(savedSession.tabs) && savedSession.tabs.length > 0) {
-        return savedSession.tabs.map((t) => ({
-          id: t.id,
-          title: t.title || (t.url === 'freedom://newtab' ? 'New Tab' : SearchEngineService.extractDomain(t.url)),
-          url: t.url,
-          displayUrl: t.displayUrl || SearchEngineService.formatDisplayUrl(t.url),
-          favicon: t.favicon,
-          isLoading: false,
-          canGoBack: (t.historyIndex || 0) > 0,
-          canGoForward: (t.historyIndex || 0) < ((t.history?.length || 1) - 1),
-          isSuspended: false,
-          lastActive: Date.now(),
-          isCrashed: false,
-          history: t.history && t.history.length > 0 ? t.history : [t.url],
-          historyIndex: typeof t.historyIndex === 'number' ? t.historyIndex : 0,
-          zoomLevel: t.zoomLevel || ZoomService.getZoomForUrl(t.url),
-          security: t.url.startsWith('https://') || t.url.startsWith('file://') ? 'secure' : (t.url.startsWith('freedom://') ? 'internal' : 'insecure'),
-          isPinned: t.isPinned,
-          groupId: typeof t.groupId === 'string' && t.groupId ? t.groupId : undefined,
-        }));
-      }
-
-      // 3. Demo tab count argument if specified
-      if (tabCount > 1) {
-        const demoUrls = [
-          'https://duckduckgo.com',
-          'https://github.com',
-          'https://wikipedia.org',
-          'https://reddit.com',
-          'https://news.ycombinator.com',
-          'https://developer.mozilla.org',
-          'https://archlinux.org',
-          'https://kernel.org',
-          'https://electronjs.org',
-        ];
-        const initialTabs: BrowserTab[] = [
-          {
-            id: 'tab-1',
-            title: 'New Tab',
-            url: 'freedom://newtab',
-            displayUrl: 'freedom://newtab',
-            isLoading: false,
-            canGoBack: false,
-            canGoForward: false,
-            isSuspended: false,
-            lastActive: Date.now(),
-            isCrashed: false,
-            history: ['freedom://newtab'],
-            historyIndex: 0,
-            zoomLevel: 100,
-            security: 'internal',
-          },
-        ];
-        for (let i = 2; i <= tabCount; i++) {
-          const u = demoUrls[(i - 2) % demoUrls.length];
-          initialTabs.push({
-            id: `tab-${i}`,
-            title: SearchEngineService.extractDomain(u),
-            url: u,
-            displayUrl: u,
-            isLoading: false,
-            canGoBack: false,
-            canGoForward: false,
-            isSuspended: false,
-            lastActive: Date.now(),
-            isCrashed: false,
-            history: [u],
-            historyIndex: 0,
-            zoomLevel: 100,
-            security: 'secure',
-          });
-        }
-        return initialTabs;
-      }
-    } catch {}
-
-    // 4. One tab: the New Tab page, or the home page (Settings → Main → On startup)
-    const firstUrl = startupUrl(settings);
-    return [
-      {
-        id: 'tab-1',
-        title: firstUrl === NEW_TAB_URL ? 'New Tab' : SearchEngineService.extractDomain(firstUrl),
-        url: firstUrl,
-        displayUrl: firstUrl === NEW_TAB_URL ? firstUrl : SearchEngineService.formatDisplayUrl(firstUrl),
-        isLoading: false,
-        canGoBack: false,
-        canGoForward: false,
-        isSuspended: false,
-        lastActive: Date.now(),
-        isCrashed: false,
-        history: [firstUrl],
-        historyIndex: 0,
-        zoomLevel: ZoomService.getZoomForUrl(firstUrl),
-        security: firstUrl.startsWith('https://') || firstUrl.startsWith('file://') ? 'secure' : firstUrl.startsWith('freedom://') ? 'internal' : 'insecure',
-      },
-    ];
+  // Tabs at startup (src/services/startupTabs.ts): pinned and kept tabs, a link from another program, the startup page
+  const [startup] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return startupTabs({
+      openUrl: params.get('openUrl'),
+      session: SessionRestoreService.getSavedSession(),
+      pinned: SessionRestoreService.getPinnedTabs(),
+      startupUrl: startupUrl(settings),
+      demoCount: parseInt(params.get('tabCount') || '1', 10),
+      zoomFor: (url) => ZoomService.getZoomForUrl(url),
+    });
   });
-
-  const [activeTabId, setActiveTabId] = useState<string>(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('openUrl')) return 'tab-1';
-      const saved = SessionRestoreService.getSavedSession();
-      if (saved && saved.activeTabId && saved.tabs.some((t) => t.id === saved.activeTabId)) {
-        return saved.activeTabId;
-      }
-      if (saved && saved.tabs && saved.tabs.length > 0) {
-        return saved.tabs[0].id;
-      }
-    } catch {}
-    return 'tab-1';
-  });
+  const [tabs, setTabs] = useState<BrowserTab[]>(startup.tabs);
+  const [activeTabId, setActiveTabId] = useState<string>(startup.activeTabId);
 
   // Fullscreen state (F11 / HTML5 fullscreen for games/video)
   const [isFullScreen, setIsFullScreen] = useState(false);
@@ -318,14 +192,7 @@ export default function App() {
   );
 
   // Tab groups (src/services/tabGroupService.ts), restored with the tabs of the saved session
-  const [tabGroups, setTabGroups] = useState<TabGroup[]>(() => {
-    try {
-      if (new URLSearchParams(window.location.search).get('openUrl')) return [];
-      return SessionRestoreService.getSavedSession()?.groups || [];
-    } catch {
-      return [];
-    }
-  });
+  const [tabGroups, setTabGroups] = useState<TabGroup[]>(startup.groups);
   const tabGroupsRef = useRef(tabGroups);
   tabGroupsRef.current = tabGroups;
 
@@ -826,7 +693,7 @@ export default function App() {
 
       const tabToClose = tabs.find((t) => t.id === id);
       if (tabToClose) {
-        SessionService.recordClosedTab(tabToClose, Boolean(tabToClose.isPrivate));
+        SessionService.recordClosedTab(tabToClose);
         setClosedTabsCount(SessionService.getRecentlyClosed().length);
       }
 
@@ -970,6 +837,13 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [keepsTabs, tabs, activeTabId, tabGroups]);
 
+  // Pinned tabs come back on every start, also after a crash
+  const pinnedSnapshot = useMemo(() => SessionRestoreService.pinnedSnapshot(tabs), [tabs]);
+  useEffect(() => {
+    SessionRestoreService.savePinnedTabs(pinnedSnapshot);
+    window.electronAPI?.flushUiStorage?.();
+  }, [pinnedSnapshot]);
+
   const reopenClosed = useCallback((restored: ClosedTabEntry | null) => {
     if (!restored) return;
     setClosedTabsCount(SessionService.getRecentlyClosed().length);
@@ -989,6 +863,7 @@ export default function App() {
       historyIndex: 0,
       zoomLevel: restored.zoomLevel || 100,
       security: restored.url.startsWith('https://') ? 'secure' : 'insecure',
+      isPinned: restored.isPinned,
     };
     // Back into its group while that group is still open
     const groupId = restored.groupId;
@@ -1398,19 +1273,17 @@ export default function App() {
   const closeTabsFromSiteNow = useCallback(
     (hostname: string) => {
       const target = TabSortService.extractHostname(hostname).toLowerCase();
-      const matchingTabs = tabs.filter(
-        (t) => TabSortService.extractHostname(t.url).toLowerCase() === target
-      );
-      const remaining = tabs.filter(
-        (t) => TabSortService.extractHostname(t.url).toLowerCase() !== target
-      );
+      // Pinned tabs close only one by one
+      const matches = (t: BrowserTab) => !t.isPinned && TabSortService.extractHostname(t.url).toLowerCase() === target;
+      const matchingTabs = tabs.filter(matches);
+      const remaining = tabs.filter((t) => !matches(t));
 
       if (remaining.length === 0) {
         // All tabs belong to this site: keep exactly 1 New Tab, never close the last tab
         const [keepTab, ...closeTabs] = matchingTabs;
         closeTabs.forEach((t) => {
           nativeBridge.closeNativeTab(t.id);
-          SessionService.recordClosedTab(t, Boolean(t.isPrivate));
+          SessionService.recordClosedTab(t);
         });
         setClosedTabsCount(SessionService.getRecentlyClosed().length);
 
@@ -1434,7 +1307,7 @@ export default function App() {
 
       matchingTabs.forEach((t) => {
         nativeBridge.closeNativeTab(t.id);
-        SessionService.recordClosedTab(t, false);
+        SessionService.recordClosedTab(t);
       });
       setClosedTabsCount(SessionService.getRecentlyClosed().length);
 
@@ -1450,23 +1323,23 @@ export default function App() {
   closeTabsFromSiteRef.current = closeTabsFromSiteNow;
   const handleCloseTabsFromSite = useCallback((hostname: string) => {
     const target = TabSortService.extractHostname(hostname).toLowerCase();
-    const ids = currentTabsRef.current.filter((t) => TabSortService.extractHostname(t.url).toLowerCase() === target).map((t) => t.id);
+    const ids = currentTabsRef.current.filter((t) => !t.isPinned && TabSortService.extractHostname(t.url).toLowerCase() === target).map((t) => t.id);
     void guardLeave(ids, 'close', () => closeTabsFromSiteRef.current(hostname));
   }, [guardLeave]);
 
   const closeOtherTabsNow = useCallback(
     (tabId: string) => {
-      const toClose = tabs.filter((t) => t.id !== tabId);
+      const toClose = tabs.filter((t) => t.id !== tabId && !t.isPinned);
       toClose.forEach((t) => {
         nativeBridge.closeNativeTab(t.id);
-        SessionService.recordClosedTab(t, false);
+        SessionService.recordClosedTab(t);
       });
       setClosedTabsCount(SessionService.getRecentlyClosed().length);
 
-      const remaining = tabs.filter((t) => t.id === tabId);
-      if (remaining.length > 0) {
+      const remaining = tabs.filter((t) => t.id === tabId || t.isPinned);
+      if (remaining.some((t) => t.id === tabId)) {
         setTabs(remaining);
-        setActiveTabId(remaining[0].id);
+        setActiveTabId(tabId);
         logger.log('INFO', 'RENDERER', `Closed other tabs, kept ${tabId}`);
       }
     },
@@ -1475,21 +1348,21 @@ export default function App() {
   const closeOtherTabsRef = useRef(closeOtherTabsNow);
   closeOtherTabsRef.current = closeOtherTabsNow;
   const handleCloseOtherTabs = useCallback((tabId: string) => {
-    void guardLeave(currentTabsRef.current.filter((t) => t.id !== tabId).map((t) => t.id), 'close', () => closeOtherTabsRef.current(tabId));
+    void guardLeave(currentTabsRef.current.filter((t) => t.id !== tabId && !t.isPinned).map((t) => t.id), 'close', () => closeOtherTabsRef.current(tabId));
   }, [guardLeave]);
 
   const closeTabsToRightNow = useCallback(
     (tabId: string) => {
       const index = tabs.findIndex((t) => t.id === tabId);
       if (index === -1) return;
-      const toClose = tabs.slice(index + 1);
+      const toClose = tabs.slice(index + 1).filter((t) => !t.isPinned);
       toClose.forEach((t) => {
         nativeBridge.closeNativeTab(t.id);
-        SessionService.recordClosedTab(t, false);
+        SessionService.recordClosedTab(t);
       });
       setClosedTabsCount(SessionService.getRecentlyClosed().length);
 
-      const remaining = tabs.slice(0, index + 1);
+      const remaining = tabs.filter((t, i) => i <= index || t.isPinned);
       setTabs(remaining);
       if (!remaining.some((t) => t.id === activeTabId)) {
         setActiveTabId(tabId);
@@ -1502,7 +1375,7 @@ export default function App() {
   closeTabsToRightRef.current = closeTabsToRightNow;
   const handleCloseTabsToRight = useCallback((tabId: string) => {
     const list = currentTabsRef.current;
-    void guardLeave(list.slice(list.findIndex((t) => t.id === tabId) + 1).map((t) => t.id), 'close', () => closeTabsToRightRef.current(tabId));
+    void guardLeave(list.slice(list.findIndex((t) => t.id === tabId) + 1).filter((t) => !t.isPinned).map((t) => t.id), 'close', () => closeTabsToRightRef.current(tabId));
   }, [guardLeave]);
 
   const handleReloadTab = useCallback(
@@ -1577,6 +1450,27 @@ export default function App() {
     (groupId: string) => applyGroups((t, g) => ungroup(t, g, groupId)),
     [applyGroups]
   );
+  const handlePinTabs = useCallback(
+    (tabIds: string[], pinned: boolean) => applyGroups((t, g) => setPinned(t, g, tabIds, pinned)),
+    [applyGroups]
+  );
+  const handleSaveGroup = useCallback(
+    (groupId: string) => {
+      const group = tabGroups.find((g) => g.id === groupId);
+      if (!group) return;
+      const say = (key: TranslationKey, params?: Record<string, string>) => translate(normalizeLanguage(settings.language), key, params);
+      const pages = tabs
+        .filter((t) => t.groupId === groupId)
+        .map((t) => ({ title: t.title, url: SearchEngineService.addressOf(t.url), favicon: t.favicon }))
+        .filter((p) => !/^(freedom|about):/.test(p.url));
+      const saved = BookmarkService.saveGroup(group, pages, say('group.unnamed'));
+      if (!saved) return showNotice(say('group.nothingToSave'), 'error');
+      setBookmarks(BookmarkService.getBookmarks());
+      setBookmarkFolders(BookmarkService.getFolders());
+      showNotice(say(saved.added ? 'group.saved' : 'group.savedAlready', { folder: saved.folder.name, count: String(saved.added) }));
+    },
+    [tabs, tabGroups, settings.language]
+  );
   const handleUpdateGroup = useCallback((groupId: string, patch: Partial<Pick<TabGroup, 'title' | 'color'>>) => {
     setTabGroups((prev) => updateGroup(prev, groupId, patch));
   }, []);
@@ -1633,7 +1527,7 @@ export default function App() {
       toClose.forEach((t) => {
         nativeBridge.closeNativeTab(t.id);
         frcService.removeSerializedTabSession(t.id);
-        SessionService.recordClosedTab(t, Boolean(t.isPrivate));
+        SessionService.recordClosedTab(t);
       });
       setClosedTabsCount(SessionService.getRecentlyClosed().length);
       setSplitViewState((prev) =>
@@ -1665,24 +1559,21 @@ export default function App() {
     async (mode: TabSortMode) => {
       setActiveSortMode(mode);
       if (mode === 'site') {
-        setTabs((prev) => TabSortService.groupBySite(prev));
+        setTabs((prev) => sortUnpinned<BrowserTab>(prev, (rest) => TabSortService.groupBySite(rest)));
         logger.log('INFO', 'RENDERER', 'Tabs organized by site');
       } else if (mode === 'ram') {
         try {
           const ramMap = await nativeBridge.getWebviewsMemory(tabs);
-          setTabs((prev) => TabSortService.sortByRam(prev, ramMap));
+          setTabs((prev) => sortUnpinned<BrowserTab>(prev, (rest) => TabSortService.sortByRam(rest, ramMap)));
           logger.log('INFO', 'MEMORY', 'Tabs sorted by actual RAM usage');
         } catch (err) {
           console.warn('Failed to sort tabs by RAM:', err);
         }
       } else if (mode === 'duplicates') {
-        setTabs((prev) => {
-          const { sortedTabs } = TabSortService.groupDuplicates(prev);
-          return sortedTabs;
-        });
+        setTabs((prev) => sortUnpinned<BrowserTab>(prev, (rest) => TabSortService.groupDuplicates(rest).sortedTabs));
         logger.log('INFO', 'RENDERER', 'Duplicate tabs grouped together');
       } else if (mode === 'title') {
-        setTabs((prev) => TabSortService.sortByTitle(prev));
+        setTabs((prev) => sortUnpinned<BrowserTab>(prev, (rest) => TabSortService.sortByTitle(rest)));
         logger.log('INFO', 'RENDERER', 'Tabs sorted alphabetically by title');
       }
     },
@@ -3023,6 +2914,8 @@ export default function App() {
             onAddToGroup={handleAddToGroup}
             onRemoveFromGroup={handleRemoveFromGroup}
             onUngroup={handleUngroup}
+            onPinTabs={handlePinTabs}
+            onSaveGroup={handleSaveGroup}
             onUpdateGroup={handleUpdateGroup}
             onToggleGroupCollapsed={handleToggleGroupCollapsed}
             onCloseGroup={handleCloseGroup}

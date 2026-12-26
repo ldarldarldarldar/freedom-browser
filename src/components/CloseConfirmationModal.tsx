@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { X, Globe, ArchiveRestore, PanelTopClose, VenetianMask } from 'lucide-react';
+import { X, Globe, ArchiveRestore, PanelTopClose, Pin, VenetianMask } from 'lucide-react';
 import { useTranslation } from '../i18n';
 import { BrowserTab } from '../browser/types';
 
 interface CloseConfirmationModalProps {
   isOpen: boolean;
-  /** All open tabs; incognito ones are never kept and are only counted */
+  /** All open tabs; incognito ones are never kept and pinned ones always are, so both are only counted */
   tabs: BrowserTab[];
   /** remember: do the same from now on without asking (Settings → Main) */
   onConfirmCloseWithoutSaving: (remember: boolean) => void;
@@ -51,8 +51,9 @@ export const CloseConfirmationModal: React.FC<CloseConfirmationModalProps> = ({
 
   if (!isOpen) return null;
 
-  const regularTabs = tabs.filter((tab) => !tab.isPrivate);
-  const privateCount = tabs.length - regularTabs.length;
+  const regularTabs = tabs.filter((tab) => !tab.isPrivate && !tab.isPinned);
+  const privateCount = tabs.filter((tab) => tab.isPrivate).length;
+  const pinnedCount = tabs.length - regularTabs.length - privateCount;
   const preview = regularTabs.slice(0, PREVIEW_COUNT);
   const more = regularTabs.length - preview.length;
 
@@ -105,6 +106,12 @@ export const CloseConfirmationModal: React.FC<CloseConfirmationModalProps> = ({
             <li className="px-3 py-1.5 text-[11px] text-[var(--fb-text-3)]">{t('closeConfirm.more', { count: more })}</li>
           )}
         </ul>
+        {pinnedCount > 0 && (
+          <p id="close-confirm-pinned" className="mx-5 mt-2 flex items-center gap-1.5 text-[11px] text-[var(--fb-text-3)]">
+            <Pin className="w-3.5 h-3.5 shrink-0" />
+            {t('closeConfirm.pinnedNote', { count: pinnedCount })}
+          </p>
+        )}
         {privateCount > 0 && (
           <p className="mx-5 mt-2 flex items-center gap-1.5 text-[11px] text-[var(--fb-text-3)]">
             <VenetianMask className="w-3.5 h-3.5 shrink-0" />

@@ -1,7 +1,7 @@
 // "Clear all data" (Settings → Privacy) and "Clear browsing data on exit": the part kept in the UI's storage.
 // Cookies, site storage and cache of the tabs are cleared by the main process (clear_browsing_data).
 // Kept: bookmarks, New Tab favorites, settings, site permissions, per-site zoom, extensions and the
-// tabs the user chose to keep when closing.
+// tabs the user pinned or chose to keep when closing.
 import { HistoryService } from './historyService';
 import { SessionService } from './sessionService';
 import { logger } from './loggerService';

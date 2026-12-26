@@ -1,4 +1,5 @@
 import { Bookmark, BookmarkFolder } from '../browser/types';
+import type { TabGroup } from './tabGroupService';
 
 const BOOKMARKS_STORAGE_KEY = 'freedom_browser_bookmarks_v1';
 const BOOKMARK_FOLDERS_STORAGE_KEY = 'freedom_browser_bookmark_folders_v1';
@@ -196,6 +197,42 @@ export class BookmarkService {
     });
     this.saveBookmarks(bookmarks);
     return bookmarks;
+  }
+
+  /**
+   * A tab group as a folder on the bookmarks bar. Saving a named group again adds what is missing to its folder.
+   * Pages already bookmarked elsewhere stay there and get a copy here, so the folder is complete.
+   */
+  public static saveGroup(
+    group: Pick<TabGroup, 'title' | 'color'>,
+    pages: { title: string; url: string; favicon?: string }[],
+    unnamed: string
+  ): { added: number; folder: BookmarkFolder } | null {
+    const seen = new Set<string>();
+    const wanted = pages.filter((p) => p.url && !seen.has(p.url) && seen.add(p.url));
+    if (wanted.length === 0) return null;
+    const title = group.title.trim();
+    const existing = title
+      ? this.getFolders().find((f) => f.parentId === 'bar' && f.name === title && f.color === group.color)
+      : undefined;
+    const folder = existing ?? { ...this.createFolder(title || unnamed, 'bar'), color: group.color };
+    if (!existing) this.saveFolders(this.getFolders().map((f) => (f.id === folder.id ? folder : f)));
+
+    const bookmarks = this.getBookmarks();
+    const inFolder = new Set(bookmarks.filter((b) => b.folderId === folder.id).map((b) => b.url));
+    const now = Date.now();
+    const added: Bookmark[] = wanted
+      .filter((p) => !inFolder.has(p.url))
+      .map((p, i) => ({
+        id: `bm-${now}-${i}-${Math.random().toString(36).substring(2, 7)}`,
+        title: p.title?.trim() || p.url,
+        url: p.url,
+        favicon: p.favicon,
+        folderId: folder.id,
+        addedAt: now,
+      }));
+    if (added.length) this.saveBookmarks([...bookmarks, ...added]);
+    return { added: added.length, folder };
   }
 
   /** "Parent / Child" for nested folders (the system folders are not part of the path) */

@@ -468,6 +468,45 @@ async function main() {
     await until('the switch', async () => (await addressBar()).endsWith('/two?gone'));
     equal(await tabCount(), count, 'tabs');
   });
+  // The menu of a tab or group: a right click, then a click on an item
+  const menuClick = async (target, item) => {
+    await until(`element ${target}`, () => ui.has(target));
+    await ui.eval(`setTimeout(() => document.querySelector(${JSON.stringify(target)}).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 30 })), 0) && 0`);
+    await ui.click(item);
+  };
+  const strip = () => ui.eval(`[...document.querySelectorAll('#browser-tab-bar [id^="tab-tab-"]')].map((t) => ({ id: t.id, pinned: Boolean(t.dataset.pinned), title: t.title, width: t.offsetWidth }))`);
+  await step('a tab is pinned: first, icon only, kept by "close other tabs"', async () => {
+    for (const page of ['one?pin', 'two?other']) {
+      await ui.click('#btn-new-tab');
+      await until('the new tab page', () => ui.has('#newtab-search'));
+      await open(`${site}/${page}`);
+      await webview(`${site}/${page}`);
+    }
+    const tab = await until('the tab to pin', async () => (await strip()).find((t) => t.title.includes('one?pin')));
+    await menuClick(`#${tab.id}`, '#tab-menu-pin');
+    await until('it to be first', async () => { const [first, second] = await strip(); return first.id === tab.id && first.pinned && first.width < 50 && !second.pinned; });
+    equal(await ui.has(`#${tab.id.replace('tab-', 'tab-close-')}`), false, 'close button on a pinned tab');
+    await until('it to be stored', () => ui.eval(`(localStorage.getItem('freedom_pinned_tabs_v1') || '').includes('one?pin')`));
+    const other = (await strip()).find((t) => t.title.includes('two?other'));
+    await ui.eval(`setTimeout(() => document.querySelector('#${other.id}').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 30 })), 0) && 0`);
+    await until('the tab menu', () => ui.has('#tab-context-menu'));
+    await ui.eval(`(() => { const b = [...document.querySelectorAll('#tab-context-menu button')].find((x) => x.textContent === 'Close Other Tabs'); setTimeout(() => b.click(), 0); })()`);
+    await until('only the pinned tab and this one', async () => JSON.stringify((await strip()).map((t) => t.id)) === JSON.stringify([tab.id, other.id]));
+  });
+  await step('a tab group is saved as a bookmark folder', async () => {
+    const tab = (await strip()).find((t) => !t.pinned);
+    await menuClick(`#${tab.id}`, '#tab-menu-new-group');
+    await until('the name field', () => ui.eval(`document.activeElement?.id === 'tab-group-name'`));
+    await ui.type('Smoke');
+    await ui.click('#group-menu-save');
+    const stored = () => ui.eval(`(() => { const f = JSON.parse(localStorage.getItem('freedom_browser_bookmark_folders_v1') || '[]').filter((x) => x.name === 'Smoke'); const b = JSON.parse(localStorage.getItem('freedom_browser_bookmarks_v1') || '[]').filter((x) => x.folderId === f[0]?.id); return [f.length, f[0]?.parentId, Boolean(f[0]?.color), b.map((x) => x.url)]; })()`);
+    const expected = [1, 'bar', true, [`${site}/two?other`]];
+    await until('the folder', async () => JSON.stringify(await stored()) === JSON.stringify(expected));
+    await until('it on the bookmarks bar', () => ui.eval(`document.getElementById('freedom-bookmarks-bar')?.textContent.includes('Smoke')`));
+    await menuClick('#browser-tab-bar [id^="tab-group-"]', '#group-menu-save');
+    await until('the notice', () => ui.eval(`document.body.textContent.includes('Everything is already in')`));
+    equal(await stored(), expected, 'saved again');
+  });
   await step('a file downloads', async () => {
     await ui.click('#btn-new-tab');
     await until('the new tab page', () => ui.has('#newtab-search'));
@@ -554,14 +593,30 @@ async function main() {
     await ui.eval('window.electronAPI.setDownloadSpeedLimit(0)');
   });
   await step('closing a tab removes it', async () => {
+    await ui.click('#btn-new-tab');
+    await until('the new tab page', () => ui.has('#newtab-search'));
     const count = await tabCount();
     await ui.eval(`setTimeout(() => [...document.querySelectorAll('#browser-tab-bar [id^="tab-close-"]')].at(-1).click(), 0) && 0`);
     await until('one tab less', async () => (await tabCount()) === count - 1);
+  });
+  await step('private tabs closed in bulk are not remembered', async () => {
+    // Two private tabs are open; "close other tabs" on the pinned one takes them
+    const pinned = (await strip()).find((t) => t.pinned);
+    await ui.eval(`setTimeout(() => document.querySelector('#${pinned.id}').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 30 })), 0) && 0`);
+    await until('the tab menu', () => ui.has('#tab-context-menu'));
+    const before = (await strip()).some((t) => t.title.includes('Incognito') || /\?(private|limited)/.test(t.title));
+    await ui.eval(`(() => { const b = [...document.querySelectorAll('#tab-context-menu button')].find((x) => x.textContent === 'Close Other Tabs'); setTimeout(() => b.click(), 0); })()`);
+    await until('only the pinned tab', async () => (await strip()).length === 1);
+    const remembered = await ui.eval(`JSON.parse(localStorage.getItem('freedom_browser_closed_tabs_v1') || '[]').map((t) => t.url)`);
+    if (!before) throw new Error('there was no private tab to close');
+    if (remembered.some((u) => /\?(private|limited)/.test(u))) throw new Error(`remembered: ${remembered.join(', ')}`);
   });
   await step('the browser closes cleanly', quit);
   await step('it starts again with the same profile', async () => {
     await launch(env);
     equal(await ui.eval(`JSON.parse(localStorage.getItem('freedom_browser_downloads_v2') || '[]').length`), 1, 'remembered downloads');
+    const tabs = await strip();
+    equal(tabs.map((t) => [t.pinned, t.title.includes('one?pin')]), [[true, true], [false, false]], 'the pinned tab and a new one');
     await quit();
   });
 }

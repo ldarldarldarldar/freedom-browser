@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Bookmark, BookmarkFolder } from '../browser/types';
 import { Globe, Folder } from 'lucide-react';
 import { useTranslation } from '../i18n';
-import { TAB_DRAG_TYPE } from '../services/tabGroupService';
+import { GROUP_COLOR_HEX, TAB_DRAG_TYPE } from '../services/tabGroupService';
 
 interface BookmarksBarProps {
   bookmarks: Bookmark[];
@@ -94,7 +94,7 @@ export const BookmarksBar: React.FC<BookmarksBarProps> = ({
           title={folder.name}
           className="flex items-center gap-1.5 px-2.5 py-1 rounded-md hover:bg-white/[0.07] text-neutral-300 hover:text-white max-w-[170px] truncate transition-colors shrink-0 text-[11px] font-medium"
         >
-          <Folder className="w-3 h-3 text-amber-300/80 shrink-0" />
+          <Folder className="w-3 h-3 text-amber-300/80 shrink-0" style={folder.color ? { color: GROUP_COLOR_HEX[folder.color] } : undefined} />
           <span className="truncate">{folder.name}</span>
         </button>
       ))}

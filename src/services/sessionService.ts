@@ -37,8 +37,9 @@ export class SessionService {
     }
   }
 
-  public static recordClosedTab(tab: BrowserTab, isPrivate: boolean = false): void {
-    if (isPrivate) return;
+  public static recordClosedTab(tab: BrowserTab): void {
+    // Incognito tabs leave no trace, whichever command closes them
+    if (tab.isPrivate) return;
     if (!tab.url || tab.url.startsWith('freedom://newtab') || tab.url === 'about:blank') return;
 
     const current = this.getRecentlyClosed();
@@ -50,6 +51,7 @@ export class SessionService {
       zoomLevel: tab.zoomLevel || 100,
       closedAt: Date.now(),
       groupId: tab.groupId,
+      isPinned: tab.isPinned,
     };
 
     this.save([entry, ...current]);

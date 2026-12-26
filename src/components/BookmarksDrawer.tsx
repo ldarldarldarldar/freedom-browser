@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Bookmark, BookmarkFolder } from '../browser/types';
 import { BookmarkService } from '../services/bookmarkService';
 import { useTranslation } from '../i18n';
-import { TAB_DRAG_TYPE } from '../services/tabGroupService';
+import { GROUP_COLOR_HEX, TAB_DRAG_TYPE } from '../services/tabGroupService';
 import {
   Bookmark as BookmarkIcon,
   X,
@@ -399,7 +399,7 @@ export const BookmarksDrawer: React.FC<BookmarksDrawerProps> = ({
                       : 'bg-white/[0.03] text-neutral-400 hover:text-white'
                   }`}
                 >
-                  <Folder className="w-3 h-3" />
+                  <Folder className="w-3 h-3" style={f.color ? { color: GROUP_COLOR_HEX[f.color] } : undefined} />
                   <span className="whitespace-nowrap">{folderLabel(f)}</span>
                 </button>
                 {f.id !== 'bar' && f.id !== 'other' && (

@@ -1,3 +1,5 @@
+import type { TabGroupColor } from '../services/tabGroupService';
+
 export type TabLifecycleState = 'active' | 'throttled' | 'frozen' | 'hibernated';
 
 export interface TabSerializedSession {
@@ -56,6 +58,8 @@ export interface BookmarkFolder {
   name: string;
   parentId?: string;
   createdAt: number;
+  /** Set on folders saved from a tab group (GROUP_COLORS) */
+  color?: TabGroupColor;
 }
 
 export interface Bookmark {
@@ -85,6 +89,7 @@ export interface ClosedTabEntry {
   closedAt: number;
   /** The group the tab was in: reopening puts it back while the group exists */
   groupId?: string;
+  isPinned?: boolean;
 }
 
 export interface DownloadItem {

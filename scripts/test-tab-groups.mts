@@ -15,10 +15,13 @@ import {
   normalizeGroups,
   removeFromGroup,
   sanitizeSavedGroups,
+  setPinned,
+  sortUnpinned,
   ungroup,
 } from '../src/services/tabGroupService.ts';
+import { startupTabs } from '../src/services/startupTabs.ts';
 
-type T = { id: string; groupId?: string };
+type T = { id: string; groupId?: string; isPinned?: boolean };
 const tabs = (...ids: string[]): T[] => ids.map((id) => ({ id }));
 const order = (list: T[]) => list.map((t) => (t.groupId ? `${t.id}:${t.groupId}` : t.id)).join(' ');
 const ids = (list: T[]) => list.map((t) => t.id).join(' ');
@@ -131,4 +134,84 @@ test('saved groups are checked on load', () => {
     { id: 'y', title: '', color: 'grey', collapsed: false },
   ]);
   assert.deepEqual(sanitizeSavedGroups('nope'), []);
+});
+
+// ---- Pinned tabs ----
+const pinnedIds = (list: T[]) => list.filter((t) => t.isPinned).map((t) => t.id).join(' ');
+
+test('pinning moves tabs to the front and out of their group, unpinning puts them first after the pinned ones', () => {
+  const start: T[] = [{ id: 'a' }, { id: 'b', groupId: 'x' }, { id: 'c', groupId: 'x' }, { id: 'd' }];
+  const one = setPinned(start, [g('x')], ['c'], true);
+  assert.equal(order(one.tabs), 'c a b:x d');
+  const two = setPinned(one.tabs, one.groups, ['d', 'b'], true);
+  assert.equal(order(two.tabs), 'c b d a');
+  assert.equal(pinnedIds(two.tabs), 'c b d');
+  assert.equal(two.groups.length, 0, 'the emptied group is gone');
+  const three = setPinned(two.tabs, two.groups, ['c'], false);
+  assert.equal(ids(three.tabs), 'b d c a');
+  assert.equal(pinnedIds(three.tabs), 'b d');
+  assert.equal(setPinned(three.tabs, three.groups, ['b'], true).tabs, three.tabs, 'nothing to change');
+});
+
+test('dragging and new tabs never break the pinned part', () => {
+  const start: T[] = [{ id: 'p', isPinned: true }, { id: 'q', isPinned: true }, { id: 'a' }, { id: 'b', groupId: 'x' }, { id: 'c', groupId: 'x' }];
+  const groups = [g('x')];
+  assert.equal(ids(moveTab(start, groups, 'a', 'p', 'before').tabs), 'p q a b c');
+  const intoGroup = moveTab(start, groups, 'p', 'c', 'after');
+  assert.equal(order(intoGroup.tabs), 'q p a b:x c:x');
+  assert.equal(pinnedIds(intoGroup.tabs), 'q p');
+  assert.equal(ids(moveTab(start, groups, 'q', 'p', 'before').tabs), 'q p a b c');
+  assert.equal(moveTabToGroupStart(start, groups, 'p', 'x').tabs, start);
+  assert.equal(ids(moveGroup(start, groups, 'x', 'p', 'before').tabs), 'p q b c a');
+  assert.equal(ids(moveTabToEnd(start, groups, 'p').tabs), 'q p a b c');
+  assert.equal(ids(normalizeGroups([{ id: 'n' }, ...start], groups).tabs), 'p q n a b c');
+  assert.equal(normalizeGroups(start, groups).tabs, start, 'a correct strip is not touched');
+});
+
+test('adding a pinned tab to a group from the menu unpins it', () => {
+  const start: T[] = [{ id: 'p', isPinned: true }, { id: 'a' }, { id: 'b', groupId: 'x' }];
+  const r = addToGroup(start, [g('x')], ['p'], 'x');
+  assert.equal(order(r.tabs), 'a b:x p:x');
+  assert.equal(pinnedIds(r.tabs), '');
+  const n = createGroup(start, [g('x')], ['p', 'a']);
+  assert.equal(ids(n.tabs), 'p a b');
+  assert.equal(pinnedIds(n.tabs), '');
+});
+
+test('sorting leaves pinned tabs alone', () => {
+  const start: T[] = [{ id: 'z', isPinned: true }, { id: 'c' }, { id: 'a' }];
+  assert.equal(ids(sortUnpinned(start, (rest) => [...rest].sort((x, y) => x.id.localeCompare(y.id)))), 'z a c');
+});
+
+// ---- Tabs at startup ----
+const saved = (id: string, extra = {}) => ({ id, title: id, url: `https://${id}.test/`, history: [`https://${id}.test/`], historyIndex: 0, ...extra });
+const start = (extra: object) => {
+  let n = 0;
+  return startupTabs({ session: null, pinned: [], startupUrl: 'freedom://newtab', zoomFor: () => 100, newId: () => `new-${++n}`, ...extra });
+};
+
+test('startup: pinned tabs come back with the start page next to them', () => {
+  const r = start({ pinned: [saved('tab-1')] });
+  assert.equal(ids(r.tabs), 'tab-1 new-1');
+  assert.equal(pinnedIds(r.tabs), 'tab-1');
+  assert.equal(r.activeTabId, 'new-1');
+  assert.equal(ids(start({}).tabs), 'new-1');
+});
+
+test('startup: a kept session is restored as it was', () => {
+  const session = { tabs: [saved('p', { isPinned: true }), saved('a', { groupId: 'x' })], activeTabId: 'a', savedAt: 0, groups: [g('x')] };
+  const r = start({ session, pinned: [saved('p')] });
+  assert.equal(order(r.tabs), 'p a:x');
+  assert.equal(r.activeTabId, 'a');
+  assert.equal(r.groups.length, 1);
+  assert.equal(start({ session: { ...session, activeTabId: 'gone' } }).activeTabId, 'p');
+});
+
+test('startup: a link from another program does not replace the kept tabs', () => {
+  const session = { tabs: [saved('p', { isPinned: true }), saved('a', { groupId: 'x' })], activeTabId: 'a', savedAt: 0, groups: [g('x')] };
+  const r = start({ session, openUrl: 'https://link.test/' });
+  assert.equal(order(r.tabs), 'p a:x new-1');
+  assert.equal(r.activeTabId, 'new-1');
+  assert.equal(r.tabs[2].url, 'https://link.test/');
+  assert.equal(r.groups.length, 1);
 });

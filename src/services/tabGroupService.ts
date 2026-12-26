@@ -32,6 +32,7 @@ export interface TabGroup {
 export interface GroupedTab {
   id: string;
   groupId?: string;
+  isPinned?: boolean;
 }
 
 export function isGroupColor(value: unknown): value is TabGroupColor {
@@ -57,14 +58,14 @@ export function nextGroupColor(groups: TabGroup[], neighbourColors: TabGroupColo
 }
 
 /**
- * Keeps the invariants: every group's tabs stand together (at the place of its first tab), a tab never points at
+ * Keeps the invariants: pinned tabs come first and are in no group, every group's tabs stand together (at the place of its first tab), a tab never points at
  * a group that does not exist, and a group without tabs is dropped. Returns the same arrays when nothing changed.
  */
 export function normalizeGroups<T extends GroupedTab>(tabs: T[], groups: TabGroup[]): { tabs: T[]; groups: TabGroup[] } {
   const known = new Set(groups.map((g) => g.id));
   let changed = false;
   const cleaned = tabs.map((t) => {
-    if (t.groupId && !known.has(t.groupId)) {
+    if (t.groupId && (t.isPinned || !known.has(t.groupId))) {
       changed = true;
       const { groupId: _drop, ...rest } = t;
       return rest as T;
@@ -80,9 +81,10 @@ export function normalizeGroups<T extends GroupedTab>(tabs: T[], groups: TabGrou
     else members.set(t.groupId, [t]);
   }
 
-  const ordered: T[] = [];
+  const ordered: T[] = cleaned.filter((t) => t.isPinned);
   const placed = new Set<string>();
   for (const t of cleaned) {
+    if (t.isPinned) continue;
     if (!t.groupId) {
       ordered.push(t);
     } else if (!placed.has(t.groupId)) {
@@ -107,7 +109,8 @@ export function groupRange(tabs: GroupedTab[], groupId: string): [number, number
 }
 
 function withGroup<T extends GroupedTab>(tab: T, groupId: string | undefined): T {
-  if (groupId) return { ...tab, groupId };
+  // Joining a group unpins: a tab is either pinned or grouped
+  if (groupId) return { ...tab, groupId, isPinned: undefined };
   const { groupId: _drop, ...rest } = tab;
   return rest as T;
 }
@@ -203,7 +206,9 @@ export function moveTab<T extends GroupedTab>(tabs: T[], groups: TabGroup[], tab
   if (tabId === targetId) return { tabs, groups };
   const target = tabs.find((t) => t.id === targetId);
   if (!target || !tabs.some((t) => t.id === tabId)) return { tabs, groups };
-  let groupId = target.groupId;
+  // Dragging never pins or unpins: normalizeGroups puts the tab back at the edge of its own part of the strip
+  const isPinned = Boolean(tabs.find((t) => t.id === tabId)?.isPinned);
+  let groupId = isPinned ? undefined : target.groupId;
   if (groupId && side === 'before') {
     const range = groupRange(tabs.filter((t) => t.id !== tabId), groupId);
     const rest = tabs.filter((t) => t.id !== tabId);
@@ -223,7 +228,7 @@ export function moveTab<T extends GroupedTab>(tabs: T[], groups: TabGroup[], tab
 
 /** Drop of a tab on a group's header: it joins the group as its first tab */
 export function moveTabToGroupStart<T extends GroupedTab>(tabs: T[], groups: TabGroup[], tabId: string, groupId: string): { tabs: T[]; groups: TabGroup[] } {
-  if (!groups.some((g) => g.id === groupId)) return { tabs, groups };
+  if (!groups.some((g) => g.id === groupId) || tabs.find((t) => t.id === tabId)?.isPinned) return { tabs, groups };
   const nextTabs = insertAt(
     tabs,
     new Set([tabId]),
@@ -267,6 +272,24 @@ export function insertIntoGroup<T extends GroupedTab>(tabs: T[], groups: TabGrou
   const range = groupRange(tabs, groupId);
   const at = range ? range[1] + 1 : tabs.length;
   return [...tabs.slice(0, at), withGroup(tab, groupId), ...tabs.slice(at)];
+}
+
+/** Pins tabs (after the pinned ones, out of their groups) or unpins them (first after the pinned ones) */
+export function setPinned<T extends GroupedTab>(tabs: T[], groups: TabGroup[], tabIds: string[], pinned: boolean): { tabs: T[]; groups: TabGroup[] } {
+  const ids = new Set(tabs.filter((t) => tabIds.includes(t.id) && Boolean(t.isPinned) !== pinned).map((t) => t.id));
+  if (ids.size === 0) return { tabs, groups };
+  const nextTabs = insertAt(
+    tabs,
+    ids,
+    (rest) => rest.filter((t) => t.isPinned).length,
+    (t) => ({ ...withGroup(t, undefined), isPinned: pinned || undefined })
+  );
+  return normalizeGroups(nextTabs, groups);
+}
+
+/** Sorting leaves pinned tabs where the user put them */
+export function sortUnpinned<T extends GroupedTab>(tabs: T[], sort: (rest: T[]) => T[]): T[] {
+  return [...tabs.filter((t) => t.isPinned), ...sort(tabs.filter((t) => !t.isPinned))];
 }
 
 /** Groups as saved in the session: only those that still have tabs to restore */
