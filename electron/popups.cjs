@@ -3,8 +3,8 @@ const { session, webContents } = require('electron');
 const path = require('path');
 const { state, handleUi } = require('./context.cjs');
 const { isWebTabUrl, lastInputAt, popupPages } = require('./contents.cjs');
-const { watchPage } = require('./page-leave.cjs');
-const { createPopupWindow } = require('./popup-window.cjs');
+const { mayClosePopup, watchPage } = require('./page-leave.cjs');
+const { closePopupWindows, createPopupWindow } = require('./popup-window.cjs');
 const { privacyState } = require('./privacy-state.cjs');
 const { siteRules } = require('./site-rules.cjs');
 
@@ -38,6 +38,9 @@ handleUi('popups_blocked_remove', (event, webContentsId, targetUrl) => {
   if (wc && !wc.isDestroyed()) sendBlockedPopups(wc);
   return true;
 });
+
+// The browser is about to close or restart: pop-up windows go first. False: the user keeps one with unsaved changes.
+handleUi('popups_close_all', () => closePopupWindows());
 
 // target=_blank, Ctrl/middle click and window.open from tab pages and their popups
 function routeNewWindows(pageContents) {
@@ -74,6 +77,8 @@ function routeNewWindows(pageContents) {
     if (disposition === 'new-window' || blankWindow) {
       return {
         action: 'allow',
+        // As in Chrome: closing the tab must not take the window, and the text typed in it, along
+        outlivesOpener: true,
         overrideBrowserWindowOptions: {
           webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, nodeIntegrationInSubFrames: true, preload: path.join(__dirname, 'webview-preload.cjs'), spellcheck: true },
         },
@@ -81,6 +86,7 @@ function routeNewWindows(pageContents) {
           options,
           icon: process.platform === 'win32' ? path.join(__dirname, '../build/icons/icon.ico') : path.join(__dirname, '../build/icons/icon.png'),
           language: () => state.language,
+          mayClose: mayClosePopup,
           onPage: (popupContents) => {
             popupPages.add(popupContents);
             routeNewWindows(popupContents);

@@ -3,6 +3,7 @@ const { session } = require('electron');
 const { state } = require('./context.cjs');
 const { holdRequest } = require('./page-leave.cjs');
 const { docxViewer } = require('./documents.cjs');
+const { serveReader } = require('./reader.cjs');
 const { httpsOnlyRedirect } = require('./https-only.cjs');
 const { applySpellcheck } = require('./privacy.cjs');
 const { privacyState } = require('./privacy-state.cjs');
@@ -47,6 +48,7 @@ function configureBrowsingSession(ses) {
   // Ad & tracker blocking for pages in browser tabs
   state.adBlocker?.serveStubs(ses);
   docxViewer.serve(ses);
+  serveReader(ses);
   // One listener per session: HTTPS-only upgrades first, then the ad blocker
   ses.webRequest.onBeforeRequest((details, callback) => {
     const decide = () => {

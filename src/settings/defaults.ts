@@ -1,5 +1,6 @@
 import { BrowserSettings, SearchEngine } from './types';
 import { THEME_PRESETS } from './themePresets';
+import { READER_DEFAULTS } from './reader';
 
 /** Engines of a new profile. The user's own list is settings.searchEngines (src/settings/searchEngines.ts). */
 export const SEARCH_ENGINES: SearchEngine[] = [
@@ -19,7 +20,7 @@ export const DEFAULT_SETTINGS: BrowserSettings = {
   searchEngines: SEARCH_ENGINES,
   searchSuggestions: false,
   startpageDefaultApplied: true,
-  uiDesignVersion: 3,
+  uiDesignVersion: 4,
   homepage: 'freedom://newtab',
   startupBehavior: 'new-tab',
   newTabBehavior: 'freedom-new-tab',
@@ -47,6 +48,8 @@ export const DEFAULT_SETTINGS: BrowserSettings = {
   secureDns: 'off',
   secureDnsCustomUrl: '',
 
+  readerView: READER_DEFAULTS,
+
   // Telemetry: Stored strictly locally, OFF by default
   localDiagnosticLogs: false,
 
@@ -55,10 +58,10 @@ export const DEFAULT_SETTINGS: BrowserSettings = {
   sidebarDock: 'left',
   toolbarDock: 'top',
   downloadSpeedLimitKBps: 0,
-  themePreset: 'vice-city',
-  palette: THEME_PRESETS['vice-city'],
+  themePreset: 'monochrome',
+  palette: THEME_PRESETS.monochrome,
   backgroundColor: 'black',
-  customBackgroundColor: THEME_PRESETS['vice-city'].mainBg,
+  customBackgroundColor: THEME_PRESETS.monochrome.mainBg,
   applyThemeToBackground: true,
   headerColor: 'black',
 

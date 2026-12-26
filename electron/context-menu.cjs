@@ -23,6 +23,7 @@ const MENU_STRINGS = {
     reload: 'Reload',
     print: 'Print...',
     savePdf: 'Save as PDF...',
+    reader: 'Reader View',
     inspectElement: 'Inspect Element',
     noSpellingSuggestions: 'No spelling suggestions',
     addToDictionary: 'Add to Dictionary',
@@ -46,6 +47,7 @@ const MENU_STRINGS = {
     reload: 'Перезагрузить',
     print: 'Печать...',
     savePdf: 'Сохранить как PDF...',
+    reader: 'Режим чтения',
     inspectElement: 'Исследовать элемент',
     noSpellingSuggestions: 'Нет вариантов исправления',
     addToDictionary: 'Добавить в словарь',
@@ -193,6 +195,9 @@ function showContextMenu(contents, params) {
   // The UI runs both, so the result and errors show up in one place
   const askUi = (action) => () => state.mainWindow?.webContents.send('webview-page-action', { webContentsId: contents.id, action });
   menu.append(new MenuItem({ type: 'separator' }));
+  if (/^(https?|freedom-reader):/i.test(contents.getURL())) {
+    menu.append(new MenuItem({ label: i18n.reader, accelerator: 'F9', registerAccelerator: false, click: askUi('reader') }));
+  }
   menu.append(new MenuItem({ label: i18n.print, accelerator: 'CmdOrCtrl+P', registerAccelerator: false, click: askUi('print') }));
   menu.append(new MenuItem({ label: i18n.savePdf, click: askUi('save-pdf') }));
 

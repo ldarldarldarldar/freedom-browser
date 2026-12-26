@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { DockEdge } from '../settings/types';
+import { DockEdge, ReaderPrefs } from '../settings/types';
 import {
   Puzzle,
   GripVertical,
@@ -35,6 +35,8 @@ import {
   Columns2,
   Printer,
   FileDown,
+  BookOpen,
+  ALargeSmall,
 } from 'lucide-react';
 import { BrowserTab } from '../browser/types';
 import { SearchEngineId } from '../settings/types';
@@ -46,6 +48,7 @@ import { usePanel } from '../hooks/usePanel';
 import { SiteSettingsControls } from './SiteSettingsControls';
 import { useNewTabElements } from '../hooks/useNewTabElements';
 import { ResizeHandle } from './ResizeHandle';
+import { ReaderControls } from './ReaderControls';
 import { SuggestionList } from './SuggestionList';
 import { useOmnibox } from '../hooks/useOmnibox';
 
@@ -75,6 +78,12 @@ interface NavigationProps {
   onToggleFind?: () => void;
   onPrint?: () => void;
   onSavePdf?: () => void;
+  /** Reader view: not offered, offered for this page, or shown now */
+  readerState?: 'off' | 'available' | 'on';
+  onToggleReader?: () => void;
+  readerPrefs?: ReaderPrefs;
+  onReaderPrefs?: (prefs: ReaderPrefs) => void;
+  onSearchTabs?: () => void;
   /** Blocked pop-up icon → an address the blocker stopped, opened in a new tab */
   onOpenBlockedPopup?: (url: string) => void;
   zoomLevel?: number;
@@ -123,6 +132,11 @@ export const Navigation: React.FC<NavigationProps> = ({
   onToggleFind,
   onPrint,
   onSavePdf,
+  readerState = 'off',
+  onToggleReader,
+  readerPrefs,
+  onReaderPrefs,
+  onSearchTabs,
   onOpenBlockedPopup,
   zoomLevel = 100,
   onZoomIn,
@@ -165,6 +179,7 @@ export const Navigation: React.FC<NavigationProps> = ({
   }, [extensionsApi]);
   const [showSecurityDetails, setShowSecurityDetails] = usePanel('security');
   const [showBlockedPopups, setShowBlockedPopups] = usePanel('blockedPopups');
+  const [showReaderView, setShowReaderView] = usePanel('readerView');
   const currentSiteLabel = (() => {
     try {
       return new URL(currentTab?.url || '').hostname.replace(/^www\./, '');
@@ -405,6 +420,34 @@ export const Navigation: React.FC<NavigationProps> = ({
               </button>
             )}
 
+            {/* Reader view: its look, and the switch */}
+            {readerState === 'on' && onReaderPrefs && (
+              <button
+                type="button"
+                id="btn-reader-prefs"
+                data-panel-toggle="readerView"
+                onClick={() => setShowReaderView((v) => !v)}
+                title={t('reader.look')}
+                aria-label={t('reader.look')}
+                className={`p-1 rounded-md transition-colors shrink-0 ${showReaderView ? 'text-white bg-white/10' : 'text-neutral-400 hover:text-neutral-200 hover:bg-white/10'}`}
+              >
+                <ALargeSmall className="w-4 h-4" />
+              </button>
+            )}
+            {readerState !== 'off' && onToggleReader && (
+              <button
+                type="button"
+                id="btn-reader"
+                aria-pressed={readerState === 'on'}
+                onClick={onToggleReader}
+                title={`${readerState === 'on' ? t('reader.exit') : t('reader.open')} (F9)`}
+                aria-label={readerState === 'on' ? t('reader.exit') : t('reader.open')}
+                className={`p-1 rounded-md transition-colors shrink-0 ${readerState === 'on' ? 'text-emerald-400 bg-emerald-500/15' : 'text-neutral-400 hover:text-neutral-200 hover:bg-white/10'}`}
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+              </button>
+            )}
+
             {/* Bookmark Current Page Star Button */}
             {onToggleBookmark && currentTab && !currentTab.url.startsWith('freedom://newtab') && (
               <button
@@ -428,6 +471,16 @@ export const Navigation: React.FC<NavigationProps> = ({
         </form>
         {omnibox.isOpen && (
           <SuggestionList list={omnibox.list} up={popUp} wide={vertical} className={dock === 'left' ? 'left-0 w-[420px]' : dock === 'right' ? 'right-0 w-[420px]' : 'left-0 right-0'} />
+        )}
+
+        {showReaderView && readerState === 'on' && readerPrefs && onReaderPrefs && (
+          <div
+            id="reader-prefs"
+            data-panel="readerView"
+            className={`absolute ${popUp ? 'bottom-9' : 'top-9'} right-0 w-72 max-w-[calc(100vw-24px)] p-3.5 rounded-[var(--fb-radius-lg)] bg-[var(--fb-surface)] border border-[var(--fb-border)] shadow-[var(--fb-shadow-pop)] z-50 animate-fade-in`}
+          >
+            <ReaderControls prefs={readerPrefs} onChange={onReaderPrefs} />
+          </div>
         )}
 
         {/* Blocked pop-ups: open one, or allow them for the site (as Chromium/Brave do) */}
@@ -812,6 +865,42 @@ export const Navigation: React.FC<NavigationProps> = ({
                     <span>{t('nav.findInPage')}</span>
                   </div>
                   <span className="ml-3 shrink-0 whitespace-nowrap text-[10px] font-mono text-neutral-500">Ctrl+F</span>
+                </button>
+              )}
+
+              {onToggleReader && (
+                <button
+                  id="menu-reader"
+                  type="button"
+                  onClick={() => {
+                    setShowMenu(false);
+                    onToggleReader();
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-white/[0.08] flex items-center justify-between text-neutral-300 hover:text-white transition-colors"
+                >
+                  <span className="flex items-center gap-2">
+                    <BookOpen className="w-3.5 h-3.5 text-neutral-400" />
+                    <span>{t('reader.title')}</span>
+                  </span>
+                  <span className="ml-3 shrink-0 whitespace-nowrap text-[10px] font-mono text-neutral-500">F9</span>
+                </button>
+              )}
+
+              {onSearchTabs && (
+                <button
+                  id="menu-search-tabs"
+                  type="button"
+                  onClick={() => {
+                    setShowMenu(false);
+                    onSearchTabs();
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-white/[0.08] flex items-center justify-between text-neutral-300 hover:text-white transition-colors"
+                >
+                  <span className="flex items-center gap-2">
+                    <Search className="w-3.5 h-3.5 text-neutral-400" />
+                    <span>{t('tabSearch.title')}</span>
+                  </span>
+                  <span className="ml-3 shrink-0 whitespace-nowrap text-[10px] font-mono text-neutral-500">Ctrl+Shift+A</span>
                 </button>
               )}
 

@@ -20,6 +20,8 @@ export type PanelId =
   | 'blockedPopups'
   | 'groupContextMenu'
   | 'tabSortMenu'
+  | 'tabSearch'
+  | 'readerView'
   | 'settings'
   | 'about'
   | 'taskManager';

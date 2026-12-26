@@ -4,6 +4,9 @@ import { engineSearchUrl, matchCommand } from '../settings/searchEngines';
 
 const INVALID_PAGE = 'freedom://invalid?url=';
 export const DOCX_VIEW = 'freedom-docx://view/';
+export const READER_VIEW = 'freedom-reader://view/';
+/** Views the browser draws from another address (electron/docx-viewer.cjs, electron/reader.cjs) */
+const isView = (url: string) => url.startsWith(DOCX_VIEW) || url.startsWith(READER_VIEW);
 const CYRILLIC_TLDS = 'рф|рус|москва|онлайн|сайт|орг|ком|укр|бел|дети|қаз|срб|мкд|мон|бг|ею';
 const HOST_TAIL = '(?::\\d{1,5})?(?:[/?#].*)?';
 
@@ -90,8 +93,8 @@ export class SearchEngineService {
 
   /** The address the user meant: what the address bar and the error screen show for a tab's URL */
   public static addressOf(url: string): string {
-    // Word document view (electron/docx-viewer.cjs): the document's own address
-    if (url.startsWith(DOCX_VIEW)) {
+    // Word document and reader views: the address of the original
+    if (isView(url)) {
       try {
         return new URL(url).searchParams.get('src') || url;
       } catch {
@@ -122,8 +125,8 @@ export class SearchEngineService {
     const command = matchCommand(trimmed, this.engines);
     if (command) return engineSearchUrl(command.engine, command.query, this.language);
 
-    // Word document views (history, session restore, Downloads → Open in browser)
-    if (trimmed.startsWith(DOCX_VIEW)) return trimmed;
+    // Word document views (history, session restore, Downloads → Open in browser) and reader views
+    if (isView(trimmed)) return trimmed;
 
     // Internal freedom URLs
     if (trimmed.startsWith('freedom://')) {
@@ -216,7 +219,7 @@ export class SearchEngineService {
    * Format display URL (clean view without https:// for cleaner address bar)
    */
   public static formatDisplayUrl(url: string): string {
-    if (url.startsWith(DOCX_VIEW) && this.addressOf(url) !== url) return this.formatDisplayUrl(this.addressOf(url));
+    if (isView(url) && this.addressOf(url) !== url) return this.formatDisplayUrl(this.addressOf(url));
     if (url.startsWith('freedom://')) return this.addressOf(url);
     if (url.startsWith('file://')) {
       try {

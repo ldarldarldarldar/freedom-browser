@@ -5,6 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { DEFAULT_SETTINGS } from '../src/settings/defaults.ts';
+import { THEME_PRESETS } from '../src/settings/themePresets.ts';
+import { migrateTheme } from '../src/settings/themeMigration.ts';
+import { cleanReaderPrefs, READER_DEFAULTS } from '../src/settings/reader.ts';
 import { parseHomepage, homepageUrl, newTabUrl, startupUrl, closeAction, NEW_TAB_URL } from '../src/settings/startup.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -87,4 +90,31 @@ test('new tab, startup tab and close action follow the settings', () => {
   assert.equal(startupUrl({ ...s, startupBehavior: 'restore-session' }), NEW_TAB_URL);
   assert.equal(closeAction({ ...s, onCloseWithTabs: 'ask' }), 'ask');
   assert.equal(closeAction({ ...s, onCloseWithTabs: 'discard', startupBehavior: 'restore-session' }), 'save');
+});
+
+// ---- Vice City was removed in 0.6.7-1 (src/settings/themeMigration.ts) ----
+
+test('profiles on the removed theme get their old theme back, or the default one', () => {
+  const pink = { ...DEFAULT_SETTINGS.palette, mainBg: '#1a0b3b' };
+  const vice = { ...DEFAULT_SETTINGS, themePreset: 'vice-city' as never, palette: pink, customBackgroundColor: '#1a0b3b' };
+  const plain = migrateTheme(vice, 3, null);
+  assert.deepEqual([plain.themePreset, plain.palette, plain.customBackgroundColor], ['monochrome', THEME_PRESETS.monochrome, '#000000']);
+  assert.equal(migrateTheme(vice, 3, 'ocean').palette.mainBg, THEME_PRESETS.ocean.mainBg);
+  // Their colours were not kept, or the name means nothing now
+  for (const before of ['custom', 'vice-city', 'toString', '']) assert.equal(migrateTheme(vice, 3, before).themePreset, 'monochrome', before);
+});
+
+test('other themes are left alone', () => {
+  for (const id of ['graphite', 'mint'] as const) {
+    const kept = migrateTheme({ ...DEFAULT_SETTINGS, themePreset: id, palette: THEME_PRESETS[id] }, 3, 'ocean');
+    assert.deepEqual([kept.themePreset, kept.palette], [id, THEME_PRESETS[id]]);
+  }
+  const own = { ...DEFAULT_SETTINGS.palette, accentColor: '#123456' };
+  assert.deepEqual(migrateTheme({ ...DEFAULT_SETTINGS, themePreset: 'custom', palette: own }, 3, null).palette, own);
+});
+
+test('reader view preferences: bad stored values become usable ones', () => {
+  assert.deepEqual(cleanReaderPrefs(undefined), READER_DEFAULTS);
+  assert.deepEqual(cleanReaderPrefs({ font: 'serif', size: 500, width: 'x', theme: 'sepia' }), { font: 'serif', size: 30, width: 'medium', theme: 'sepia' });
+  assert.equal(cleanReaderPrefs({ size: NaN }).size, READER_DEFAULTS.size);
 });

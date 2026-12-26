@@ -4,6 +4,7 @@ const os = require('os');
 const path = require('path');
 const { isDev, state, handleUi } = require('./context.cjs');
 const { extractFileUrlFromArgs } = require('./launch-args.cjs');
+const { closePopupWindows } = require('./popup-window.cjs');
 const { UI_ORIGIN } = require('./ui-host.cjs');
 
 function createWindow() {
@@ -208,7 +209,8 @@ handleUi('window_is_fullscreen', () => {
   return state.mainWindow && !state.mainWindow.isDestroyed() ? state.mainWindow.isFullScreen() : false;
 });
 
-handleUi('force_close_app', () => {
+handleUi('force_close_app', async () => {
+  if (!(await closePopupWindows())) return;
   state.isForceQuitting = true;
   if (state.mainWindow && !state.mainWindow.isDestroyed()) {
     state.mainWindow.close();

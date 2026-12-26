@@ -169,8 +169,20 @@ declare global {
       httpAuth?: { answer: (requestId: number, login: { username: string; password: string } | null) => Promise<boolean> };
       printTab?: (webContentsId: number) => Promise<{ ok: boolean; canceled?: boolean; noPrinter?: boolean; error?: string }>;
       saveTabAsPdf?: (webContentsId: number) => Promise<{ ok: boolean; canceled?: boolean; error?: string; id?: string; path?: string; size?: number }>;
+      /** Reader view (electron/reader.cjs) */
+      reader?: {
+        /** Does the page look like an article? */
+        check: (webContentsId: number) => Promise<boolean>;
+        /** Address of the view, or null when the page has no article */
+        open: (webContentsId: number) => Promise<string | null>;
+        /** Back to the original page */
+        close: (webContentsId: number) => Promise<boolean>;
+        setPrefs: (prefs: import('../settings/types').ReaderPrefs) => Promise<boolean>;
+      };
       /** Suggestions of a search engine; the template has %s for the query */
       searchSuggest?: (template: string, query: string) => Promise<string[]>;
+      /** Closes the sites' pop-up windows before the browser closes; false when the user keeps one */
+      closePopups?: () => Promise<boolean>;
       /** Blocked pop-up icon: an entry the user opened leaves the list */
       blockedPopups?: { remove: (webContentsId: number, url?: string) => Promise<boolean> };
       /** Cookies, JavaScript and fingerprint protection for one site (electron/site-settings.cjs) */

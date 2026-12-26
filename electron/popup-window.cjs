@@ -56,8 +56,17 @@ const clamp = (n, min, max) => Math.max(min, Math.min(max, Math.round(n)));
 /**
  * Builds the window around the page Chromium created. Returns the page's webContents for setWindowOpenHandler's
  * createWindow. onPage(webContents) sets up the page like any popup (link routing, popup blocker).
+ * mayClose(webContents, window) resolves to false when the user wants to keep a page with unsaved changes.
  */
-function createPopupWindow({ options, icon, language, onPage }) {
+const openPopups = new Set(); // functions that close each open window
+
+/** Before the browser closes: false when the user keeps a window with unsaved changes */
+async function closePopupWindows() {
+  for (const requestClose of [...openPopups]) if (!(await requestClose())) return false;
+  return true;
+}
+
+function createPopupWindow({ options, icon, language, onPage, mayClose }) {
   const width = clamp(options.width || 520, 240, 4000);
   const height = clamp(options.height || 640, 160, 4000);
   const win = new BaseWindow({
@@ -117,7 +126,31 @@ function createPopupWindow({ options, icon, language, onPage }) {
 
   // window.close() from the page, or the page going away, closes the window; closing the window ends the page
   pageContents.on('destroyed', () => { if (!win.isDestroyed()) win.close(); });
+  let decided = false;
+  let closing = null;
+  // Asks once, however often closing is requested meanwhile. Resolves to true when the window is gone.
+  const requestClose = () => {
+    if (decided || !mayClose || pageContents.isDestroyed()) {
+      if (!win.isDestroyed()) win.close();
+      return Promise.resolve(true);
+    }
+    closing ??= mayClose(pageContents, win).catch(() => true).then((close) => {
+      closing = null;
+      if (!close && !win.isDestroyed()) return false;
+      decided = true;
+      if (!win.isDestroyed()) win.close();
+      return true;
+    });
+    return closing;
+  };
+  win.on('close', (event) => {
+    if (decided || !mayClose || pageContents.isDestroyed()) return;
+    event.preventDefault();
+    requestClose();
+  });
+  openPopups.add(requestClose);
   win.on('closed', () => {
+    openPopups.delete(requestClose);
     if (!pageContents.isDestroyed()) pageContents.close();
     if (!bar.webContents.isDestroyed()) bar.webContents.close();
   });
@@ -127,4 +160,4 @@ function createPopupWindow({ options, icon, language, onPage }) {
   return pageContents;
 }
 
-module.exports = { createPopupWindow, addressParts, BAR_HEIGHT };
+module.exports = { createPopupWindow, closePopupWindows, addressParts, BAR_HEIGHT };

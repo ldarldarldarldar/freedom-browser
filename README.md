@@ -14,12 +14,12 @@
 2. **Programming** — Integrated developer console, network inspector, WebAssembly & DOM inspection.
 3. **Speed** — Low RAM usage, idle tab hibernation, hardware acceleration, and rapid startup.
 
-> **Freedom Browser 0.6.7** — neon Vice City theme by default (Graphite and other presets in Settings), built on **Electron + Chromium**.
+> **Freedom Browser 0.6.7-1** — Monochrome theme by default (Graphite and other presets in Settings), built on **Electron + Chromium**.
 >
 > ```bash
 > npm ci
-> npm run build:appimage   # release/Freedom-Browser-0.6.7-x86_64.AppImage
-> npm run build:win        # release/Freedom-Browser-0.6.7-x64-Setup.exe — installer (CI builds it on windows-latest)
+> npm run build:appimage   # release/Freedom-Browser-0.6.7-1-x86_64.AppImage
+> npm run build:win        # release/Freedom-Browser-0.6.7-1-x64-Setup.exe — installer (CI builds it on windows-latest)
 > ```
 > Design tokens and the redesign notes: [REDESIGN_REPORT.md](REDESIGN_REPORT.md).
 
@@ -57,6 +57,8 @@ Freedom delivers compatibility with modern web standards:
 │   ├── page-leave.cjs                 # "Leave this page?" for pages with unsaved changes
 │   ├── http-auth.cjs                  # Logins asked by sites and proxies (HTTP authentication)
 │   ├── print.cjs                      # Printing and "Save as PDF"
+│   ├── reader.cjs                    # Reader view (Mozilla Readability, no scripts)
+│   ├── popup-window.cjs               # Pop-up windows of sites
 │   ├── search-suggest.cjs             # Search engine suggestions for the address bar (off by default)
 │   ├── updater.cjs, update-core.cjs   # Signed self-update (update.json)
 │   └── leveldb-reader.cjs             # One-time migration of old file:// localStorage

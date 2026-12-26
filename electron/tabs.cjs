@@ -9,6 +9,7 @@ const { originOf } = require('./permissions.cjs');
 const { clearBlockedPopups, routeNewWindows } = require('./popups.cjs');
 const { watchPage } = require('./page-leave.cjs');
 const { privacyState } = require('./privacy-state.cjs');
+const { forgetReaderOwner } = require('./reader.cjs');
 
 // Layout-independent letter shortcuts: match the physical key (KeyT) so Ctrl+T/W/... also work
 // with Cyrillic and other layouts, where input.key would be 'е', 'ц', ...
@@ -44,7 +45,7 @@ app.on('web-contents-created', (event, contents) => {
       delete webPreferences.disableBlinkFeatures;
       // Tabs use the default profile or an in-memory incognito partition, never the UI's own session
       const partitionOk = !params.partition || /^freedom-incognito-[a-z0-9]+$/.test(params.partition);
-      if (!partitionOk || !/^((https?|file|freedom-docx):|about:blank$)/.test(params.src || '')) attachEvent.preventDefault();
+      if (!partitionOk || !/^((https?|file|freedom-docx|freedom-reader):|about:blank$)/.test(params.src || '')) attachEvent.preventDefault();
     });
   }
 
@@ -67,11 +68,14 @@ app.on('web-contents-created', (event, contents) => {
     // Document views (freedom-docx://) open only from the browser itself or from another local document,
     // as Chromium does with file:// — a web page cannot point a tab or a frame at them
     contents.on('will-frame-navigate', (navEvent) => {
+      // Reader views open only from the browser itself
+      if (/^freedom-reader:/i.test(navEvent.url) && !(navEvent.isMainFrame && /^freedom-reader:/i.test(contents.getURL()))) return navEvent.preventDefault();
       if (!/^freedom-docx:/i.test(navEvent.url)) return;
       const from = navEvent.isMainFrame ? contents.getURL() : '';
       if (!/^(freedom-docx|file):/i.test(from)) navEvent.preventDefault();
     });
-    contents.once('destroyed', () => docxViewer.forgetOwner(contents.id));
+    const ownerId = contents.id;
+    contents.once('destroyed', () => { docxViewer.forgetOwner(ownerId); forgetReaderOwner(ownerId); });
 
     // Handle HTML5 Fullscreen API requests from games or video players inside webviews
     contents.on('enter-html-full-screen', () => {
@@ -110,6 +114,12 @@ app.on('web-contents-created', (event, contents) => {
           state.mainWindow.setFullScreen(false);
           return;
         }
+      }
+
+      if (input.key === 'F9' && !input.control && !input.alt && !input.shift && !input.meta) {
+        event.preventDefault();
+        state.mainWindow?.webContents.send('webview-shortcut', 'reader');
+        return;
       }
 
       const isCtrl = process.platform === 'darwin' ? input.meta : input.control;
@@ -173,6 +183,11 @@ app.on('web-contents-created', (event, contents) => {
       if (keyIs(input, 't') && input.shift) {
         event.preventDefault();
         state.mainWindow?.webContents.send('webview-shortcut', 'restore-tab');
+        return;
+      }
+      if (keyIs(input, 'a') && input.shift) {
+        event.preventDefault();
+        state.mainWindow?.webContents.send('webview-shortcut', 'search-tabs');
         return;
       }
       if (keyIs(input, 'l')) {

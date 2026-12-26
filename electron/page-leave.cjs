@@ -36,17 +36,28 @@ async function wouldAsk(contents) {
 }
 
 const POPUP_STRINGS = {
-  en: { message: 'Leave this page?', detail: 'Changes you made may not be saved.', leave: 'Leave', stay: 'Stay' },
-  ru: { message: 'Покинуть страницу?', detail: 'Внесённые изменения могут не сохраниться.', leave: 'Покинуть', stay: 'Остаться' },
+  en: { message: 'Leave this page?', closeMessage: 'Close this window?', detail: 'Changes you made may not be saved.', leave: 'Leave', close: 'Close', stay: 'Stay' },
+  ru: { message: 'Покинуть страницу?', closeMessage: 'Закрыть окно?', detail: 'Внесённые изменения могут не сохраниться.', leave: 'Покинуть', close: 'Закрыть', stay: 'Остаться' },
 };
+
+/** Native question for pages without browser UI around them. Resolves to true when the user agrees to lose the changes. */
+async function askNatively(closing, win) {
+  const text = POPUP_STRINGS[state.language] || POPUP_STRINGS.en;
+  const options = { type: 'question', message: closing ? text.closeMessage : text.message, detail: text.detail, buttons: [closing ? text.close : text.leave, text.stay], defaultId: 1, cancelId: 1, noLink: true };
+  const { response } = await (win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options));
+  return response === 0;
+}
+
+/** A pop-up window is being closed: true when its page has nothing to lose or the user agrees */
+async function mayClosePopup(contents, win) {
+  return !(await wouldAsk(contents)) || askNatively(true, win);
+}
 
 function ask(contents, finish) {
   for (const entry of [...held.values()]) if (entry.contentsId === contents.id) entry.finish(false);
   // Pop-up windows have no browser UI of their own
   if (popupPages.has(contents) || !state.mainWindow || state.mainWindow.isDestroyed()) {
-    const text = POPUP_STRINGS[state.language] || POPUP_STRINGS.en;
-    dialog.showMessageBox({ type: 'question', message: text.message, detail: text.detail, buttons: [text.leave, text.stay], defaultId: 1, cancelId: 1, noLink: true })
-      .then(({ response }) => finish(response === 0), () => finish(false));
+    askNatively(false).then(finish, () => finish(false));
     return;
   }
   const requestId = ++nextRequestId;
@@ -121,4 +132,4 @@ handleUi('page_leave_answer', (event, requestId, leave) => {
   return true;
 });
 
-module.exports = { holdRequest, watchPage };
+module.exports = { holdRequest, mayClosePopup, watchPage };

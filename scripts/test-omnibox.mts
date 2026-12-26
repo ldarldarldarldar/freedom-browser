@@ -4,7 +4,7 @@ import { beforeEach, test } from 'node:test';
 import { SEARCH_ENGINES } from '../src/settings/defaults.ts';
 import { cleanEngines, engineProblem, engineSearchUrl, matchCommand } from '../src/settings/searchEngines.ts';
 import { SearchEngineService } from '../src/services/searchEngineService.ts';
-import { MAX_SUGGESTIONS, buildSuggestions, completeHost, placesOf } from '../src/services/suggestionService.ts';
+import { MAX_SUGGESTIONS, buildSuggestions, completeHost, placesOf, searchTabs } from '../src/services/suggestionService.ts';
 
 const NOW = 1_800_000_000_000;
 const DAY = 86400000;
@@ -121,4 +121,19 @@ test('5000 history entries are fast enough for every key', () => {
   for (let i = 0; i < 20; i++) build(`page ${i}`, { history });
   const each = (performance.now() - start) / 20;
   assert.ok(each < 50, `${each.toFixed(1)} ms per key`);
+});
+
+test('tab search: previous tab first, current last; words match titles and addresses', () => {
+  const at = (id: string, url: string, title: string, lastActive: number) => ({ ...tab(id, url, title), lastActive });
+  const tabs = [at('now', 'https://now.test/', 'Now', 9), at('old', 'https://github.com/x', 'Repo', 1), at('prev', 'https://mail.test/', 'Почта', 5)];
+  const closed = [{ id: 'c1', url: 'https://github.com/y', title: 'Other' }, { id: 'c2', url: 'https://z.test/', title: 'Z' }] as any;
+  assert.deepEqual(searchTabs('', tabs, 'now', closed).open.map((t) => t.id), ['prev', 'old', 'now']);
+  const found = searchTabs('GitHub', tabs, 'now', closed);
+  assert.deepEqual([found.open.map((t) => t.id), found.closed.map((t) => t.id)], [['old'], ['c1']]);
+  assert.deepEqual(searchTabs('почта', tabs, 'now', closed).open.map((t) => t.id), ['prev']);
+  assert.deepEqual(searchTabs('repo nothing', tabs, 'now', closed), { open: [], closed: [] });
+  assert.equal(tabs[0].id, 'now');
+  // A reader view is found by the address of its page
+  const view = at('r', 'freedom-reader://view/?src=https%3A%2F%2Fnews.test%2Fa&t=1', 'Story', 2);
+  assert.deepEqual(searchTabs('news.test', [view], 'now', []).open.map((t) => t.id), ['r']);
 });

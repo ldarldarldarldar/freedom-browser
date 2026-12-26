@@ -1,4 +1,5 @@
 import { HistoryItem } from '../browser/types';
+import { READER_VIEW } from './searchEngineService';
 
 const HISTORY_STORAGE_KEY = 'freedom_browser_history_v1';
 const MAX_HISTORY_ITEMS = 5000;
@@ -52,6 +53,8 @@ export class HistoryService {
     if (!url || typeof url !== 'string') return;
     // Don't record blank or newtab pages
     if (url.startsWith('freedom://newtab') || url === 'about:blank') return;
+    // A reader view is the page visited a moment ago, not one more visit
+    if (url.startsWith(READER_VIEW)) return;
 
     const list = this.getHistory();
     const cleanTitle = (title && title.trim()) ? title.trim() : url;

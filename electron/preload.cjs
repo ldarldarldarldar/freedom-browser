@@ -91,7 +91,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   printTab: (webContentsId) => ipcRenderer.invoke('tab_print', webContentsId),
   saveTabAsPdf: (webContentsId) => ipcRenderer.invoke('tab_save_pdf', webContentsId),
+  reader: {
+    check: (webContentsId) => ipcRenderer.invoke('reader_check', webContentsId),
+    open: (webContentsId) => ipcRenderer.invoke('reader_open', webContentsId),
+    close: (webContentsId) => ipcRenderer.invoke('reader_close', webContentsId),
+    setPrefs: (prefs) => ipcRenderer.invoke('reader_set_prefs', prefs),
+  },
   searchSuggest: (template, query) => ipcRenderer.invoke('search_suggest', template, query),
+  closePopups: () => ipcRenderer.invoke('popups_close_all'),
   blockedPopups: {
     remove: (webContentsId, url) => ipcRenderer.invoke('popups_blocked_remove', webContentsId, url),
   },

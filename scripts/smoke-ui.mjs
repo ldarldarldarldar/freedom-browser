@@ -59,7 +59,9 @@ async function testEnvironment() {
 }
 
 const listen = (server) => new Promise((resolve) => server.listen(0, '127.0.0.1', () => { servers.push(server); resolve(server.address().port); }));
+const ARTICLE_TEXT = `${'Reader text goes on for a while, because an article is recognised by long paragraphs with commas, full stops and real sentences in them. '.repeat(4)}`;
 const PAGES = {
+  '/article': `<title>Long Article</title><nav><a href="/one">menu entry</a></nav><article><h1>Long Article</h1>${`<p>${ARTICLE_TEXT}</p>`.repeat(6)}<p><a id="more" href="/two">read more</a><img src="/hello.txt" onerror="window.pwned = 1"><a href="javascript:alert(1)">bad link</a></p><script>window.pageScript = 1</script></article><aside>advert block</aside>`,
   '/one': '<title>Page One</title><h1>one</h1><a id="next" href="/two">next</a> <a id="blank" href="/three" target="_blank">new tab</a> <a id="file" href="/hello.txt" download>file</a>',
   '/two': '<title>Page Two</title><h1>two</h1>',
   '/three': '<title>Page Three</title><h1>three</h1>',
@@ -77,7 +79,9 @@ function servePage(request, response) {
     response.writeHead(allowed ? 200 : 401, { 'content-type': 'text/html; charset=utf-8', ...(allowed ? {} : { 'www-authenticate': 'Basic realm="smoke", charset="UTF-8"' }) });
     return response.end(allowed ? '<title>Secret Page</title>' : '<title>Denied</title><h1>denied</h1>');
   }
-  response.writeHead(PAGES[pathname] ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' });
+  // The strictest policy real sites use: reader view must not depend on the page's own rules
+  const policy = pathname === '/article' ? { 'content-security-policy': "default-src 'self' 'unsafe-inline'; require-trusted-types-for 'script'; trusted-types 'none'" } : {};
+  response.writeHead(PAGES[pathname] ? 200 : 404, { 'content-type': 'text/html; charset=utf-8', ...policy });
   return response.end(PAGES[pathname] || '<title>Missing</title>');
 }
 
@@ -249,7 +253,7 @@ async function main() {
       'siteSettings.list': '()', 'siteSettings.get': '(0)', 'siteSettings.remove': '("none.test", "cookies")', 'blockedPopups.remove': '(0, "")',
       'extensions.list': '()', 'bookmarks.listSources': '()', 'bookmarks.importSource': '("none")', 'certificateError.info': '(0, "")',
       'certificateError.allow': '(0, "")', 'httpsOnly.info': '(0, "")', 'httpsOnly.allowHttp': '(0, "")', pictureInPicture: '(0)',
-      startDownload: '({ url: "file:///nothing" })', setZoomFactor: '(0, 1)', cancelUserDataMove: '()',
+      startDownload: '({ url: "file:///nothing" })', setZoomFactor: '(0, 1)', cancelUserDataMove: '()', closePopups: '()', 'reader.check': '(0)', 'reader.open': '(0)', 'reader.close': '(0)',
     };
     const broken = await ui.eval(`Promise.all([${Object.entries(calls).map(([name, args]) => `(async () => { try { await window.electronAPI.${name}${args}; } catch (e) { return ${JSON.stringify(name)} + ': ' + e.message; } })()`).join(',')}]).then((all) => all.filter(Boolean))`);
     equal(broken, [], 'failed calls');
@@ -411,6 +415,59 @@ async function main() {
     await open('sm two words');
     await webview(`${site}/two?q=two%20words`);
   });
+  await step('reader view: offered on an article, safe, adjustable, and back', async () => {
+    equal(await ui.has('#btn-reader'), false, 'button on a page without an article');
+    await open(`${site}/article`);
+    await ui.click('#btn-reader');
+    const target = await until('the reader view', async () => (await targets()).find((t) => t.type === 'webview' && t.url.startsWith('freedom-reader://view/')));
+    const page = await Page.attach(target);
+    const view = await until('the article', () => page.eval(`document.readyState === 'complete' && document.querySelector('article') && ({
+      text: document.body.innerText, scripts: document.scripts.length, handlers: document.querySelectorAll('[onerror]').length, ran: String(window.pwned || window.pageScript),
+      links: [...document.querySelectorAll('article a')].map((a) => a.getAttribute('href')), background: getComputedStyle(document.body).backgroundColor })`).catch(() => null));
+    if (!view.text.includes('Reader text goes on') || /menu entry|advert block/.test(view.text)) throw new Error(`wrong text: ${view.text.slice(0, 200)}`);
+    equal([view.scripts, view.handlers, view.ran], [0, 0, 'undefined'], 'scripts in the view');
+    equal(view.links, [`${site}/two`], 'links');
+    equal(await addressBar(), `${site}/article`, 'address bar');
+    await ui.click('#btn-reader-prefs');
+    await ui.click('#reader-theme-sepia');
+    await ui.click('#reader-size-up');
+    await until('the new look', () => page.eval(`getComputedStyle(document.body).backgroundColor === 'rgb(245, 236, 217)' && getComputedStyle(document.body).fontSize === '20px'`));
+    await ui.escape();
+    await page.eval('location.reload()').catch(() => {});
+    await until('the same look after a reload', () => page.eval(`document.readyState === 'complete' && getComputedStyle(document.body).fontSize === '20px' && document.documentElement.dataset.theme === 'sepia'`).catch(() => false));
+    await ui.click('#btn-reader');
+    await webview(`${site}/article`);
+    equal(await ui.eval(`JSON.parse(localStorage.getItem('freedom_browser_history_v1')).filter((h) => h.url.startsWith('freedom-reader')).length`), 0, 'reader addresses in the history');
+    // A view whose article is gone leads to the original
+    await open(`freedom-reader://view/?src=${encodeURIComponent(`${site}/two?gone`)}&t=0`);
+    await webview(`${site}/two?gone`);
+  });
+  await step('tab search finds open and closed tabs', async () => {
+    const rows = () => ui.eval(`[...document.querySelectorAll('#tab-search-list [role="option"]')].map((r) => r.textContent)`);
+    const key = `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'A', code: 'KeyA', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`;
+    await ui.click('#btn-new-tab');
+    await until('the new tab page', () => ui.has('#newtab-search'));
+    await open(`${site}/three?search`);
+    await webview(`${site}/three?search`);
+    await until('its title', () => ui.eval(`document.querySelector('#browser-tab-bar [data-tab-active="true"]').textContent.includes('Page Three')`));
+    const count = await tabCount();
+    await ui.eval(`setTimeout(() => document.querySelector('#browser-tab-bar [data-tab-active="true"] [id^="tab-close-"]').click(), 0) && 0`);
+    await until('one tab less', async () => (await tabCount()) === count - 1);
+    await ui.eval(`setTimeout(() => ${key}, 0) && 0`);
+    await until('the search box', () => ui.eval(`document.activeElement?.id === 'tab-search-input'`));
+    await ui.type('three?search');
+    await until('only the closed tab', async () => { const r = await rows(); return r.length === 1 && r[0].startsWith('Page Three'); });
+    await ui.key('Enter');
+    await webview(`${site}/three?search`);
+    await until('the tab back', async () => (await tabCount()) === count && !(await ui.has('#tab-search')));
+    await ui.click('#btn-tab-search');
+    await until('the list', async () => (await rows()).length >= count);
+    await ui.type('two?gone');
+    await until('the open tab', async () => (await rows()).length === 1);
+    await ui.key('Enter');
+    await until('the switch', async () => (await addressBar()).endsWith('/two?gone'));
+    equal(await tabCount(), count, 'tabs');
+  });
   await step('a file downloads', async () => {
     await ui.click('#btn-new-tab');
     await until('the new tab page', () => ui.has('#newtab-search'));
@@ -475,12 +532,6 @@ async function main() {
     await ui.click('#btn-new-tab');
     await open('freedom://memory');
     await until('the memory page', () => ui.has('#freedom-memory-diagnostics-page'));
-  });
-  await step('the mini-game starts and closes', async () => {
-    await ui.click('#sidebar-vicerun');
-    await until('the game', () => ui.has('#vicerun-canvas'));
-    await ui.click('#vicerun-close');
-    await until('the game to close', async () => !(await ui.has('#vicerun-overlay')));
   });
   await step('a private tab uses its own profile', async () => {
     await ui.click('#btn-main-menu');

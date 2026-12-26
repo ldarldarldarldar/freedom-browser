@@ -32,7 +32,6 @@ export type ThemePresetId =
   | 'mint'
   | 'midnight-amber'
   | 'arctic-blue'
-  | 'vice-city'
   | 'custom';
 
 export interface ThemePalette {
@@ -58,6 +57,15 @@ export interface ThemePalette {
   particleColor: string;
   glowColor: string;
   shadowIntensity: number; // 0 - 100
+}
+
+/** Reader view (src/settings/reader.ts) */
+export interface ReaderPrefs {
+  font: 'sans' | 'serif';
+  /** Text size in px */
+  size: number;
+  width: 'narrow' | 'medium' | 'wide';
+  theme: 'light' | 'sepia' | 'dark';
 }
 
 export type DockEdge = 'top' | 'bottom' | 'left' | 'right';
@@ -101,6 +109,8 @@ export interface BrowserSettings {
   onCloseWithTabs: CloseTabsAction;
   /** Spelling underlines and suggestions in text fields (Russian and English) */
   spellcheck: boolean;
+  /** Font, size, width and background of the reader view */
+  readerView: ReaderPrefs;
 
   // Performance Mode (Performance vs Quality)
   browserMode: BrowserMode;

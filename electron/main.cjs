@@ -6,8 +6,11 @@ const { registerUiScheme, serveUi, migrateUiStorage, UI_PARTITION } = require('.
 const { createAdBlocker, STUB_SCHEME_PRIVILEGES } = require('./adblock.cjs');
 const { DOCX_SCHEME_PRIVILEGES } = require('./docx-viewer.cjs');
 
+// Reader view (reader.cjs)
+const READER_SCHEME_PRIVILEGES = { scheme: 'freedom-reader', privileges: { standard: true, secure: true } };
+
 // Custom schemes and the profile folder come before every other module
-registerUiScheme(protocol, [STUB_SCHEME_PRIVILEGES, DOCX_SCHEME_PRIVILEGES]);
+registerUiScheme(protocol, [STUB_SCHEME_PRIVILEGES, DOCX_SCHEME_PRIVILEGES, READER_SCHEME_PRIVILEGES]);
 const { readStorageConfig, writeStorageConfig } = require('./storage-config.cjs');
 require('./startup-switches.cjs');
 

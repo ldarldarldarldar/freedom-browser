@@ -63,6 +63,13 @@ export class SessionService {
     return restored;
   }
 
+  /** One entry taken out of the list, to be opened again */
+  public static takeClosedTab(id: string): ClosedTabEntry | null {
+    const entry = this.getRecentlyClosed().find((t) => t.id === id) ?? null;
+    if (entry) this.removeClosedTab(id);
+    return entry;
+  }
+
   public static removeClosedTab(id: string): ClosedTabEntry[] {
     const remaining = this.getRecentlyClosed().filter((t) => t.id !== id);
     this.save(remaining);

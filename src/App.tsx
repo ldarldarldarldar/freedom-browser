@@ -21,7 +21,7 @@ import { DockDropOverlay, nearestEdge } from './components/DockDropOverlay';
 import { LayoutEditBar } from './components/LayoutEditBar';
 import { RESET_LAYOUT_EVENT } from './hooks/useDragOffset';
 import { DockEdge } from './settings/types';
-import { SearchEngineService } from './services/searchEngineService';
+import { READER_VIEW, SearchEngineService } from './services/searchEngineService';
 import { logger } from './services/loggerService';
 import { nativeBridge } from './services/nativeBridge';
 import { frcService } from './services/frcService';
@@ -57,6 +57,10 @@ import { OmniboxProvider } from './hooks/useOmnibox';
 import { I18nProvider } from './i18n';
 import { FileCode, AppWindow, ShieldCheck, ShieldBan, EyeOff, X } from 'lucide-react';
 import { translate, normalizeLanguage, TranslationKey } from './i18n';
+import type { ClosedTabEntry } from './browser/types';
+import { cleanReaderPrefs } from './settings/reader';
+import { migrateTheme } from './settings/themeMigration';
+import { TabSearch } from './components/TabSearch';
 import { usePanelManager, panelSetter, PanelProvider } from './hooks/usePanel';
 import { lazyWindow } from './components/lazyWindow';
 
@@ -65,7 +69,6 @@ const TaskManagerModal = lazyWindow(() => import('./pages/TaskManagerModal').the
 const SettingsModal = lazyWindow(() => import('./pages/SettingsModal').then((m) => m.SettingsModal));
 const AboutModal = lazyWindow(() => import('./pages/AboutModal').then((m) => m.AboutModal));
 const DevToolsDrawer = lazyWindow(() => import('./components/DevToolsDrawer').then((m) => m.DevToolsDrawer));
-const ViceRunOverlay = lazyWindow(() => import('./components/ViceRunOverlay').then((m) => m.ViceRunOverlay));
 
 const SETTINGS_KEY = 'freedom_browser_settings';
 
@@ -97,15 +100,11 @@ export default function App() {
         parsed.startpageDefaultApplied = true;
         if (parsed.defaultSearchEngine === 'duckduckgo') parsed.defaultSearchEngine = DEFAULT_SETTINGS.defaultSearchEngine;
       }
-      // One-time switch to the current default theme; later choices are respected.
-      // v2: redesign; v3 (0.6.6-4): Vice City replaces Graphite, profiles on another preset keep it
-      const designVersion = Number(storedSettings.uiDesignVersion) || 0;
-      if (designVersion < 2 || (designVersion < 3 && parsed.themePreset === 'graphite')) {
-        parsed.themePreset = DEFAULT_SETTINGS.themePreset;
-        parsed.palette = DEFAULT_SETTINGS.palette;
-      }
-      parsed.uiDesignVersion = DEFAULT_SETTINGS.uiDesignVersion;
-      return parsed;
+      parsed.readerView = cleanReaderPrefs(parsed.readerView);
+      const migrated = migrateTheme(parsed, storedSettings.uiDesignVersion, localStorage.getItem('freedom_theme_before_vice'));
+      // Left by the theme and the mini-game removed in 0.6.7-1
+      for (const key of ['freedom_theme_before_vice', 'freedom_vicerun_best']) localStorage.removeItem(key);
+      return migrated;
     } catch {
       return DEFAULT_SETTINGS;
     }
@@ -304,6 +303,8 @@ export default function App() {
   const isBookmarksOpen = activePanel === 'bookmarks';
   const setIsBookmarksOpen = useMemo(() => panelSetter('bookmarks', panels.setActive), [panels.setActive]);
   const isFRCPopoverOpen = activePanel === 'frc';
+  const isTabSearchOpen = activePanel === 'tabSearch';
+  const setIsTabSearchOpen = useMemo(() => panelSetter('tabSearch', panels.setActive), [panels.setActive]);
   const setIsFRCPopoverOpen = useMemo(() => panelSetter('frc', panels.setActive), [panels.setActive]);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [frcStats, setFrcStats] = useState<SystemStats | null>(() => frcService.getLatestStats());
@@ -856,19 +857,23 @@ export default function App() {
 
   // History and the downloads list go with the window; cookies and site data are cleared by the main process
   const clearDataOnExit = settings.clearBrowsingDataOnExit;
-  const closeKeepingTabs = useCallback(() => {
+  // Pop-up windows of sites close first: the user may keep one with unsaved changes, and then the browser stays open
+  const afterPopups = useCallback(async (action: () => void) => {
+    if ((await window.electronAPI?.closePopups?.().catch(() => true)) !== false) action();
+  }, []);
+  const closeKeepingTabs = useCallback(() => afterPopups(() => {
     setShowCloseConfirmModal(false);
     SessionRestoreService.saveSession(tabs, activeTabId, tabGroupsRef.current);
     if (clearDataOnExit) clearLocalBrowsingData();
     nativeBridge.forceClose();
-  }, [tabs, activeTabId, clearDataOnExit]);
+  }), [tabs, activeTabId, clearDataOnExit]);
 
-  const closeDiscardingTabs = useCallback(() => {
+  const closeDiscardingTabs = useCallback(() => afterPopups(() => {
     setShowCloseConfirmModal(false);
     SessionRestoreService.clearSavedSession();
     if (clearDataOnExit) clearLocalBrowsingData();
     nativeBridge.forceClose();
-  }, [clearDataOnExit]);
+  }), [clearDataOnExit]);
 
   const attemptCloseNow = useCallback(() => {
     // "Open the tabs of the last session" keeps them even when only the New Tab page is open
@@ -895,7 +900,7 @@ export default function App() {
   }, [tabs, activeTabId, settings.restoreTabsAfterRestart, settings.startupBehavior, settings.clearBrowsingDataOnExit]);
   const relaunchRef = useRef(relaunchNow);
   relaunchRef.current = relaunchNow;
-  const handleRelaunch = useCallback(() => guardQuit(() => relaunchRef.current()), [guardQuit]);
+  const handleRelaunch = useCallback(() => guardQuit(() => void afterPopups(() => relaunchRef.current())), [guardQuit]);
 
   const handleConfirmCloseWithoutSaving = useCallback((remember: boolean) => {
     if (remember) rememberCloseChoice('discard');
@@ -965,8 +970,7 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [keepsTabs, tabs, activeTabId, tabGroups]);
 
-  const handleRestoreClosedTab = useCallback(() => {
-    const restored = SessionService.popRecentlyClosed();
+  const reopenClosed = useCallback((restored: ClosedTabEntry | null) => {
     if (!restored) return;
     setClosedTabsCount(SessionService.getRecentlyClosed().length);
     const newTab: BrowserTab = {
@@ -991,6 +995,8 @@ export default function App() {
     setTabs((prev) => (groupId ? insertIntoGroup(prev, tabGroupsRef.current, newTab, groupId) : [...prev, newTab]));
     setActiveTabId(newTab.id);
   }, []);
+  const handleRestoreClosedTab = useCallback(() => reopenClosed(SessionService.popRecentlyClosed()), [reopenClosed]);
+  const handleReopenClosedTab = useCallback((id: string) => reopenClosed(SessionService.takeClosedTab(id)), [reopenClosed]);
 
   // A Word document view is bookmarked by the document's own address
   const isCurrentBookmarked = activeTab ? BookmarkService.isBookmarked(SearchEngineService.addressOf(activeTab.url)) : false;
@@ -1177,6 +1183,45 @@ export default function App() {
     if (opensWindow || samePage) navigateRef.current(url, destId);
     else void guardLeave([destId], 'leave', () => navigateRef.current(url, destId));
   }, [guardLeave]);
+
+  // Reader view: offered when the page looks like an article, F9 tries it on any page
+  const isReaderView = Boolean(activeTab?.url.startsWith(READER_VIEW));
+  const [articleAt, setArticleAt] = useState('');
+  useEffect(() => {
+    const api = window.electronAPI?.reader;
+    if (!api || !activeTab || activeTab.isLoading || activeTab.isSuspended || !/^https?:/.test(activeTab.url)) return;
+    const { id, url } = activeTab;
+    let cancelled = false;
+    let timer = 0;
+    const check = async (retries: number) => {
+      const contentsId = contentsIdOf(id);
+      const found = contentsId ? await api.check(contentsId).catch(() => false) : false;
+      if (cancelled) return;
+      if (found) setArticleAt(`${id} ${url}`);
+      // Many sites draw the text after the page has loaded
+      else if (retries > 0) timer = window.setTimeout(() => void check(retries - 1), 1500);
+    };
+    void check(2);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [activeTab?.id, activeTab?.url, activeTab?.isLoading, activeTab?.isSuspended]);
+  const readerState = isReaderView ? 'on' as const : activeTab && articleAt === `${activeTab.id} ${activeTab.url}` ? 'available' as const : 'off' as const;
+
+  const readerBusyRef = useRef(false);
+  const handleToggleReader = useCallback(async (tabId?: string) => {
+    const api = window.electronAPI?.reader;
+    const tab = currentTabsRef.current.find((t) => t.id === (tabId || activePageIdRef.current));
+    const contentsId = tab && contentsIdOf(tab.id);
+    if (!api || !tab || readerBusyRef.current) return;
+    if (contentsId && tab.url.startsWith(READER_VIEW)) return void api.close(contentsId).catch(() => false);
+    readerBusyRef.current = true;
+    const view = contentsId && /^https?:/.test(tab.url) ? await api.open(contentsId).catch(() => null) : null;
+    readerBusyRef.current = false;
+    if (view) handleNavigate(view, tab.id);
+    else showNotice(translate(normalizeLanguage(languageRef.current), 'reader.nothing'), 'error');
+  }, [handleNavigate]);
+  useEffect(() => {
+    window.electronAPI?.reader?.setPrefs(settings.readerView).catch(() => false);
+  }, [settings.readerView]);
 
   const backNow = useCallback(async () => {
     if (!activeTab) return;
@@ -2028,7 +2073,7 @@ export default function App() {
                 data.canGoBack ||
                 (!isInternal && (t.history[t.historyIndex - 1] || '').startsWith('freedom://')),
               canGoForward: data.canGoForward,
-              security: isInternal ? 'internal' : url.startsWith('https://') && !data.insecure ? 'secure' : 'insecure',
+              security: isInternal ? 'internal' : SearchEngineService.addressOf(url).startsWith('https://') && !data.insecure ? 'secure' : 'insecure',
               lastActive: Date.now(),
             };
           }
@@ -2197,9 +2242,9 @@ export default function App() {
         });
       });
 
-      const unsubPageAction = (window as any).electronAPI.on('webview-page-action', ({ webContentsId, action }: { webContentsId: number; action: 'print' | 'save-pdf' }) => {
+      const unsubPageAction = (window as any).electronAPI.on('webview-page-action', ({ webContentsId, action }: { webContentsId: number; action: 'print' | 'save-pdf' | 'reader' }) => {
         const tab = tabOfContents(webContentsId);
-        if (tab) void handlePageAction(action, tab.id);
+        if (tab) void (action === 'reader' ? handleToggleReader(tab.id) : handlePageAction(action, tab.id));
       });
       const unsubShortcut = (window as any).electronAPI.on('webview-shortcut', (action: string) => {
         switch (action) {
@@ -2229,6 +2274,12 @@ export default function App() {
             break;
           case 'print':
             if (activePageIdRef.current) void handlePageAction('print', activePageIdRef.current);
+            break;
+          case 'reader':
+            void handleToggleReader();
+            break;
+          case 'search-tabs':
+            setIsTabSearchOpen((prev) => !prev);
             break;
           case 'open-history':
             setIsHistoryOpen((prev) => !prev);
@@ -2331,6 +2382,20 @@ export default function App() {
       if (isCtrlOrCmd && e.shiftKey && keyIs(e, 't')) {
         e.preventDefault();
         handleRestoreClosedTab();
+        return;
+      }
+
+      // Ctrl+Shift+A: Search tabs
+      if (isCtrlOrCmd && e.shiftKey && keyIs(e, 'a')) {
+        e.preventDefault();
+        setIsTabSearchOpen((prev) => !prev);
+        return;
+      }
+
+      // F9: Reader view
+      if (e.key === 'F9' && !isCtrlOrCmd && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        void handleToggleReader();
         return;
       }
 
@@ -2674,16 +2739,6 @@ export default function App() {
     Object.entries(paletteToTokens(settings.palette)).forEach(([k, v]) => v && root.style.setProperty(k, v));
   }, [settings.palette]);
 
-  // Vice City preset adds gradients, glow and the sunset wallpaper (src/styles/vice-city.css)
-  useEffect(() => {
-    const root = document.documentElement;
-    if (settings.themePreset === 'vice-city') root.dataset.theme = 'vice-city';
-    else delete root.dataset.theme;
-  }, [settings.themePreset]);
-
-  // "VI" sidebar button: the Vice Run mini-game (not mounted, so no game loop, while closed)
-  const [isViceRunOpen, setIsViceRunOpen] = useState(false);
-
   // Color theme classes & palette resolution
   const getBackgroundColor = () => {
     if (settings.applyThemeToBackground && settings.palette?.mainBg) {
@@ -2800,6 +2855,11 @@ export default function App() {
       onOpenHistory={() => setIsHistoryOpen((v) => !v)}
       onPrint={() => activeTab && handlePageAction('print', activeTab.id)}
       onSavePdf={() => activeTab && handlePageAction('save-pdf', activeTab.id)}
+      readerState={readerState}
+      onToggleReader={() => void handleToggleReader()}
+      readerPrefs={settings.readerView}
+      onReaderPrefs={(readerView) => setSettings((prev) => ({ ...prev, readerView }))}
+      onSearchTabs={() => setIsTabSearchOpen(true)}
       onToggleFind={() => setFindState((prev) => ({ ...prev, isOpen: !prev.isOpen }))}
       onOpenBlockedPopup={(url) => handleNewTab(url, { isPrivate: activeTab?.isPrivate })}
       zoomLevel={activeTab?.zoomLevel || 100}
@@ -2856,7 +2916,6 @@ export default function App() {
       onDownloads={() => setIsDownloadsOpen((v) => !v)}
       onSettings={() => setIsSettingsOpen(true)}
       onToggleCollapsed={() => setIsSidebarCollapsed((v) => !v)}
-      onViceRun={() => setIsViceRunOpen(true)}
     />
   );
 
@@ -2943,6 +3002,7 @@ export default function App() {
             }}
             headerColorClass={getHeaderColorClass()}
             onRestoreClosedTab={handleRestoreClosedTab}
+            onSearchTabs={() => setIsTabSearchOpen((prev) => !prev)}
             closedTabsCount={closedTabsCount}
             onSortTabs={handleSortTabs}
             activeSortMode={activeSortMode}
@@ -3077,6 +3137,18 @@ export default function App() {
       {!isFullScreen && toolbarDock === 'right' && navigationBar}
       </div>
       {!isFullScreen && toolbarDock === 'bottom' && navigationBar}
+
+      {isTabSearchOpen && (
+        <TabSearch
+          tabs={tabs}
+          activeTabId={activeTabId}
+          closedTabs={SessionService.getRecentlyClosed()}
+          onSelectTab={handleSelectTab}
+          onCloseTab={handleCloseTab}
+          onReopen={handleReopenClosedTab}
+          onClose={() => setIsTabSearchOpen(false)}
+        />
+      )}
 
       {isEditingLayout && (
         <LayoutEditBar
@@ -3214,7 +3286,6 @@ export default function App() {
       )}
 
       {/* Settings Modal */}
-      {isViceRunOpen && <ViceRunOverlay onClose={() => setIsViceRunOpen(false)} />}
 
       {isSettingsOpen && (
         <SettingsModal
@@ -3259,7 +3330,7 @@ export default function App() {
           key={availableUpdate.version}
           update={availableUpdate}
           activeDownloads={downloads.filter((d) => d.state === 'progressing').length}
-          confirmLeave={guardQuit}
+          confirmLeave={(action) => guardQuit(() => void afterPopups(action))}
           onBeforeInstall={() => {
             if (settings.restoreTabsAfterRestart || alwaysKeepsTabs(settings)) SessionRestoreService.saveSession(tabs, activeTabId, tabGroupsRef.current);
           }}

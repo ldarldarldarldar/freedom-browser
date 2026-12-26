@@ -10,6 +10,7 @@ import {
   VolumeX,
   RotateCcw,
   ArrowUpDown,
+  Search,
   Cpu,
   Copy,
   ArrowDownAZ,
@@ -49,6 +50,7 @@ interface TabBarProps {
   onPictureInPicture?: (id: string) => void;
   headerColorClass?: string;
   onRestoreClosedTab?: () => void;
+  onSearchTabs?: () => void;
   closedTabsCount?: number;
   onSortTabs?: (mode: TabSortMode) => void;
   activeSortMode?: TabSortMode | 'none';
@@ -120,6 +122,7 @@ export const TabBar: React.FC<TabBarProps> = ({
   onPictureInPicture,
   headerColorClass = 'bg-[var(--fb-bg)]',
   onRestoreClosedTab,
+  onSearchTabs,
   closedTabsCount = 0,
   onSortTabs,
   activeSortMode = 'none',
@@ -592,6 +595,22 @@ export const TabBar: React.FC<TabBarProps> = ({
           >
             <span className="flex items-center justify-center w-7 h-7 rounded-[var(--fb-radius-sm)] text-neutral-400 group-hover:text-emerald-400 group-hover:bg-white/[0.08] group-active:scale-95 transition-all">
               <RotateCcw className="w-3.5 h-3.5" />
+            </span>
+          </button>
+        )}
+
+        {onSearchTabs && (
+          <button
+            id="btn-tab-search"
+            data-panel-toggle="tabSearch"
+            type="button"
+            onClick={onSearchTabs}
+            className="group flex items-center justify-center w-7 h-full ml-1 app-no-drag shrink-0 cursor-pointer"
+            title={`${t('tabSearch.title')} (Ctrl+Shift+A)`}
+            aria-label={t('tabSearch.title')}
+          >
+            <span className="flex items-center justify-center w-7 h-7 rounded-[var(--fb-radius-sm)] text-neutral-400 group-hover:text-white group-hover:bg-white/[0.08] group-active:scale-95 transition-all">
+              <Search className="w-3.5 h-3.5" />
             </span>
           </button>
         )}

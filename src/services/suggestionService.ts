@@ -1,6 +1,6 @@
 // What the address bar offers while typing: open tabs, bookmarks, history, search commands and, when turned on,
 // suggestions of the search engine. Pure functions: `npm run test:omnibox` covers them.
-import type { Bookmark, BrowserTab, HistoryItem } from '../browser/types';
+import type { Bookmark, BrowserTab, ClosedTabEntry, HistoryItem } from '../browser/types';
 import type { SearchEngine } from '../settings/types';
 import { matchCommand } from '../settings/searchEngines';
 import { SearchEngineService } from './searchEngineService';
@@ -161,4 +161,23 @@ export function buildSuggestions(input: SuggestionInput): Suggestion[] {
   const room = MAX_SUGGESTIONS - 1;
   const places = found.slice(0, Math.max(room - 3, room - searches.length)).map(({ score: _score, ...suggestion }) => suggestion);
   return [first, ...places, ...searches.slice(0, room - places.length)];
+}
+
+const CLOSED_WITHOUT_QUERY = 8;
+
+/**
+ * Tab search (Ctrl+Shift+A): open tabs, then recently closed ones. Without a query the tab used before this one
+ * comes first, so the shortcut and Enter switch between two tabs; the current tab is last.
+ */
+export function searchTabs(query: string, tabs: BrowserTab[], activeTabId: string, closed: ClosedTabEntry[]): { open: BrowserTab[]; closed: ClosedTabEntry[] } {
+  const words = query.toLowerCase().split(/\s+/).map(bareUrl).filter(Boolean);
+  const byUse = [...tabs].sort((a, b) => Number(a.id === activeTabId) - Number(b.id === activeTabId) || (b.lastActive || 0) - (a.lastActive || 0));
+  if (!words.length) return { open: byUse, closed: closed.slice(0, CLOSED_WITHOUT_QUERY) };
+  const match = <T extends { title: string; url: string }>(list: T[]) =>
+    list
+      .map((item) => ({ item, score: matchScore(words, item.title || '', SearchEngineService.addressOf(item.url)) }))
+      .filter(({ score }) => score > 0)
+      .sort((a, b) => b.score - a.score)
+      .map(({ item }) => item);
+  return { open: match(byUse), closed: match(closed) };
 }
